@@ -343,7 +343,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
       deliveryDatePhase1,
       deliveryDatePhase2,
       isFeatured,
-      conditions: (prodWithConds.conditions || []).map(c => ({
+      conditions: (prodWithConds.conditions || []).map(c => limparRegrasLegadasDaFase2({
         ...c,
         descontoConstrutoraPadraoLigado: novo.construtora,
         descontoVistaPadraoLigado: novo.vista,
@@ -365,7 +365,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
       deliveryDatePhase1,
       deliveryDatePhase2,
       isFeatured,
-      conditions: (prodWithConds.conditions || []).map(c => ({ ...c, stepAtoImovel: stepAto, stepItbiAto: stepItbi }))
+      conditions: (prodWithConds.conditions || []).map(c => limparRegrasLegadasDaFase2({ ...c, stepAtoImovel: stepAto, stepItbiAto: stepItbi }))
     });
   };
   // Botões + / − dos passos: de R$ 50 em R$ 50, sem teto (mínimo 0). Valor quebrado vai direto ao
@@ -844,7 +844,8 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
           torresHabilitadas,
           torresFase2,
           apenasFaseObra: regrasApenasObra,
-          // As regras de Carta na Manga / Desconto Construtora ficam só na condição base (fonte única).
+          // Regras de Carta na Manga / Desconto Construtora, estado inicial dos descontos e passos de ajuste
+          // ficam só na condição base (fonte única do empreendimento).
           fase2Params: { ...semRegrasDoProduto(c.fase2Params || {}), ...semRegrasDoProduto(params) }
         };
       }

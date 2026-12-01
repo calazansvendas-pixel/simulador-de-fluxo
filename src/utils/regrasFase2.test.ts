@@ -77,3 +77,82 @@ describe('regras do empreendimento: fonte única na condição base (1ª e 2ª F
     expect(p).toEqual({ riscoImovelPct: 22, cartaNaMangaAtivo: false });
   });
 });
+
+// Estado inicial dos descontos e passos de ajuste: mesma regra de fonte única.
+const condComPadroes = (): CommercialCondition => ({
+  ...condLegada(),
+  descontoConstrutoraPadraoLigado: true,
+  descontoVistaPadraoLigado: true,
+  descontoAtoPadraoLigado: false,
+  stepAtoImovel: 200,
+  stepItbiAto: 150,
+  // Documento legado: cópias antigas dentro da 2ª Fase.
+  fase2Params: {
+    riscoImovelPct: 20,
+    descontoConstrutoraPadraoLigado: false,
+    descontoVistaPadraoLigado: false,
+    descontoAtoPadraoLigado: true,
+    stepAtoImovel: 50,
+    stepItbiAto: 50
+  }
+});
+
+describe('estado inicial dos descontos e passos de ajuste: fonte única na condição base', () => {
+  it('torre da 2ª Fase lê os valores vigentes da base, ignorando as cópias antigas da 2ª Fase', () => {
+    const c = resolveConditionForTorre(condComPadroes(), 'Torre B')!;
+    expect(c.descontoConstrutoraPadraoLigado).toBe(true);
+    expect(c.descontoVistaPadraoLigado).toBe(true);
+    expect(c.descontoAtoPadraoLigado).toBe(false);
+    expect(c.stepAtoImovel).toBe(200);
+    expect(c.stepItbiAto).toBe(150);
+  });
+
+  it('1ª e 2ª Fase enxergam os mesmos valores, e o parâmetro próprio da 2ª Fase segue valendo', () => {
+    const a = resolveConditionForTorre(condComPadroes(), 'Torre A')!;
+    const b = resolveConditionForTorre(condComPadroes(), 'Torre B')!;
+    for (const k of ['descontoConstrutoraPadraoLigado', 'descontoVistaPadraoLigado', 'descontoAtoPadraoLigado', 'stepAtoImovel', 'stepItbiAto'] as const) {
+      expect(b[k]).toBe(a[k]);
+    }
+    expect(b.riscoImovelPct).toBe(20);
+  });
+
+  it('alterar o valor na base reflete na 2ª Fase mesmo com cópia antiga guardada nela', () => {
+    const c: CommercialCondition = { ...condComPadroes(), stepAtoImovel: 500, descontoAtoPadraoLigado: true };
+    const b = resolveConditionForTorre(c, 'Torre B')!;
+    expect(b.stepAtoImovel).toBe(500);
+    expect(b.descontoAtoPadraoLigado).toBe(true);
+  });
+
+  it('limparRegrasLegadasDaFase2 remove as cópias legadas dos 5 campos e preserva o resto', () => {
+    const original = condComPadroes();
+    const limpa = limparRegrasLegadasDaFase2(original);
+    expect(limpa.fase2Params).toEqual({ riscoImovelPct: 20 });
+    expect(limpa.stepAtoImovel).toBe(200);
+    expect(limpa.descontoConstrutoraPadraoLigado).toBe(true);
+    expect(original.fase2Params?.stepAtoImovel).toBe(50); // original intacto
+  });
+
+  it('limpeza também vale para a condição Comissão Apartada (mesma função, condição própria)', () => {
+    const apartada: CommercialCondition = { ...condComPadroes(), id: 'c2', name: 'Sinal c/ Banco Direto (Comissão Apartada)' };
+    expect(limparRegrasLegadasDaFase2(apartada).fase2Params).toEqual({ riscoImovelPct: 20 });
+  });
+
+  it('semRegrasDoProduto não grava os 5 campos na 2ª Fase e mantém só os parâmetros próprios', () => {
+    const entrada: Partial<CommercialCondition> = {
+      riscoImovelPct: 22,
+      taxaJuros1: 0.5,
+      descontoConstrutoraPadraoLigado: true,
+      descontoVistaPadraoLigado: true,
+      descontoAtoPadraoLigado: true,
+      stepAtoImovel: 100,
+      stepItbiAto: 100,
+      cartaNaMangaAtivo: false
+    };
+    expect(semRegrasDoProduto(entrada)).toEqual({ riscoImovelPct: 22, taxaJuros1: 0.5, cartaNaMangaAtivo: false });
+  });
+
+  it('sem legado na 2ª Fase, a condição segue idêntica (mesma referência)', () => {
+    const c: CommercialCondition = { ...condComPadroes(), fase2Params: { riscoImovelPct: 20 } };
+    expect(limparRegrasLegadasDaFase2(c) === c).toBe(true);
+  });
+});
