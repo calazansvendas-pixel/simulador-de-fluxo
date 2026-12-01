@@ -296,7 +296,30 @@ export function resolveConditionForTorre(
   if (!cond) return null;
   const isFase2 = !!torre && Array.isArray(cond.torresFase2) && cond.torresFase2.includes(torre);
   if (!isFase2 || !cond.fase2Params) return cond;
-  return { ...cond, ...cond.fase2Params };
+  // As regras de Carta na Manga e de Desconto Construtora têm fonte única (a condição base do
+  // empreendimento): cópias antigas gravadas dentro da 2ª Fase são ignoradas.
+  return { ...cond, ...semRegrasDoProduto(cond.fase2Params) };
+}
+
+/**
+ * Regras cadastradas por EMPREENDIMENTO (valem para todas as condições e fases) e que, portanto, nunca
+ * podem ter cópia própria dentro de fase2Params: a fonte única é a condição base. Edições posteriores
+ * das regras só atualizam a base, então uma cópia na 2ª Fase ficaria presa a valores antigos.
+ */
+export const REGRAS_UNICAS_DO_PRODUTO = ['cartasNaManga', 'descontosConstrutora'] as const;
+
+/** Cópia dos parâmetros sem as regras do empreendimento (não mexe no objeto recebido). */
+export function semRegrasDoProduto<T extends Partial<CommercialCondition>>(params: T): Omit<T, (typeof REGRAS_UNICAS_DO_PRODUTO)[number]> {
+  const copia: Partial<CommercialCondition> = { ...params };
+  for (const k of REGRAS_UNICAS_DO_PRODUTO) delete copia[k];
+  return copia as Omit<T, (typeof REGRAS_UNICAS_DO_PRODUTO)[number]>;
+}
+
+/** Condição com a 2ª Fase higienizada: remove cópias legadas das regras do empreendimento (se houver). */
+export function limparRegrasLegadasDaFase2(cond: CommercialCondition): CommercialCondition {
+  const f2 = cond.fase2Params;
+  if (!f2 || !REGRAS_UNICAS_DO_PRODUTO.some(k => k in f2)) return cond;
+  return { ...cond, fase2Params: semRegrasDoProduto(f2) };
 }
 
 /**
