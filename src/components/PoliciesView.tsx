@@ -22,7 +22,7 @@ import {
 import { MiniSwitch } from './MiniSwitch';
 import { CartaNaMangaRegra, CommercialCondition, DescontoConstrutoraRegra, Product, SelectedUnit, SimulationData } from '../types';
 import { formatCurrency, parseCurrency } from '../utils/formatters';
-import { calculatePresentValue, ensureProductConditions, calculatePolicyRiskValues, decomposeMorarMonths, getConditionKind, ConditionKind, chaveTorreTipologia } from '../utils/calculations';
+import { calculatePresentValue, ensureProductConditions, calculatePolicyRiskValues, decomposeMorarMonths, getConditionKind, ConditionKind, chaveTorreTipologia, semRegrasDoProduto, limparRegrasLegadasDaFase2 } from '../utils/calculations';
 
 // Par "condição base -> condição com Comissão Apartada" dentro do mesmo
 // empreendimento (ver blocosMeta.ts e o comentário de comissaoApartadaPct em
@@ -303,7 +303,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
       deliveryDatePhase1,
       deliveryDatePhase2,
       isFeatured,
-      conditions: (prodWithConds.conditions || []).map(c => ({ ...c, descontosConstrutora: novas }))
+      conditions: (prodWithConds.conditions || []).map(c => limparRegrasLegadasDaFase2({ ...c, descontosConstrutora: novas }))
     });
   };
   // Grava as regras de Carta na Manga em TODAS as condições do produto.
@@ -317,7 +317,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
       deliveryDatePhase1,
       deliveryDatePhase2,
       isFeatured,
-      conditions: (prodWithConds.conditions || []).map(c => ({ ...c, cartasNaManga: novas }))
+      conditions: (prodWithConds.conditions || []).map(c => limparRegrasLegadasDaFase2({ ...c, cartasNaManga: novas }))
     });
   };
   const adicionarRegraCarta = () => {
@@ -343,7 +343,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
       deliveryDatePhase1,
       deliveryDatePhase2,
       isFeatured,
-      conditions: (prodWithConds.conditions || []).map(c => ({
+      conditions: (prodWithConds.conditions || []).map(c => limparRegrasLegadasDaFase2({
         ...c,
         descontoConstrutoraPadraoLigado: novo.construtora,
         descontoVistaPadraoLigado: novo.vista,
@@ -365,7 +365,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
       deliveryDatePhase1,
       deliveryDatePhase2,
       isFeatured,
-      conditions: (prodWithConds.conditions || []).map(c => ({ ...c, stepAtoImovel: stepAto, stepItbiAto: stepItbi }))
+      conditions: (prodWithConds.conditions || []).map(c => limparRegrasLegadasDaFase2({ ...c, stepAtoImovel: stepAto, stepItbiAto: stepItbi }))
     });
   };
   // Botões + / − dos passos: de R$ 50 em R$ 50, sem teto (mínimo 0). Valor quebrado vai direto ao
@@ -844,16 +844,18 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
           torresHabilitadas,
           torresFase2,
           apenasFaseObra: regrasApenasObra,
-          fase2Params: { ...(c.fase2Params || {}), ...params }
+          // Regras de Carta na Manga / Desconto Construtora, estado inicial dos descontos e passos de ajuste
+          // ficam só na condição base (fonte única do empreendimento).
+          fase2Params: { ...semRegrasDoProduto(c.fase2Params || {}), ...semRegrasDoProduto(params) }
         };
       }
-      return {
+      return limparRegrasLegadasDaFase2({
         ...c,
         ...params,
         torresHabilitadas,
         torresFase2,
         apenasFaseObra: regrasApenasObra
-      };
+      });
     });
   };
 
@@ -888,10 +890,10 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
       if (fase === '2') {
         return {
           ...c,
-          fase2Params: { ...(c.fase2Params || {}), ...syncedParams }
+          fase2Params: { ...semRegrasDoProduto(c.fase2Params || {}), ...semRegrasDoProduto(syncedParams) }
         };
       }
-      return { ...c, ...syncedParams };
+      return limparRegrasLegadasDaFase2({ ...c, ...syncedParams });
     });
   };
 

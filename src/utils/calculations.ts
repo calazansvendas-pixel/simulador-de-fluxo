@@ -296,7 +296,41 @@ export function resolveConditionForTorre(
   if (!cond) return null;
   const isFase2 = !!torre && Array.isArray(cond.torresFase2) && cond.torresFase2.includes(torre);
   if (!isFase2 || !cond.fase2Params) return cond;
-  return { ...cond, ...cond.fase2Params };
+  // Regras e padrões do empreendimento (ver REGRAS_UNICAS_DO_PRODUTO) têm fonte única — a condição base:
+  // cópias antigas gravadas dentro da 2ª Fase são ignoradas.
+  return { ...cond, ...semRegrasDoProduto(cond.fase2Params) };
+}
+
+/**
+ * Campos cadastrados por EMPREENDIMENTO (valem para todas as condições e fases) e que, portanto, nunca
+ * podem ter cópia própria dentro de fase2Params: a fonte única é a condição base. Edições posteriores
+ * só atualizam a base, então uma cópia na 2ª Fase ficaria presa a valores antigos.
+ *  - regras de Carta na Manga e de Desconto Construtora;
+ *  - estado inicial dos descontos (Construtora, à Vista e Ato);
+ *  - passos de ajuste rápido do Ato (Imóvel) e do ITBI no Ato.
+ */
+export const REGRAS_UNICAS_DO_PRODUTO = [
+  'cartasNaManga',
+  'descontosConstrutora',
+  'descontoConstrutoraPadraoLigado',
+  'descontoVistaPadraoLigado',
+  'descontoAtoPadraoLigado',
+  'stepAtoImovel',
+  'stepItbiAto'
+] as const;
+
+/** Cópia dos parâmetros sem os campos do empreendimento (não mexe no objeto recebido). */
+export function semRegrasDoProduto<T extends Partial<CommercialCondition>>(params: T): Omit<T, (typeof REGRAS_UNICAS_DO_PRODUTO)[number]> {
+  const copia: Partial<CommercialCondition> = { ...params };
+  for (const k of REGRAS_UNICAS_DO_PRODUTO) delete copia[k];
+  return copia as Omit<T, (typeof REGRAS_UNICAS_DO_PRODUTO)[number]>;
+}
+
+/** Condição com a 2ª Fase higienizada: remove cópias legadas dos campos do empreendimento (se houver). */
+export function limparRegrasLegadasDaFase2(cond: CommercialCondition): CommercialCondition {
+  const f2 = cond.fase2Params;
+  if (!f2 || !REGRAS_UNICAS_DO_PRODUTO.some(k => k in f2)) return cond;
+  return { ...cond, fase2Params: semRegrasDoProduto(f2) };
 }
 
 /**
