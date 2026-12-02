@@ -20,6 +20,8 @@ import { FluxoEntradaConstrutora } from './FluxoEntradaConstrutora';
 import { larguraMinimaBarra, rotuloBarraDireita } from './RotuloBarra';
 import { PmCampoEditavel } from './PmCampoEditavel';
 import { MiniSwitch } from './MiniSwitch';
+import { AntesDeExportarModal } from './AntesDeExportarModal';
+import { DadosCorretorPdf, aplicarDadosCorretorNoPdf, dadosIniciaisDoPdf } from '../utils/dadosCorretorPdf';
 import { AjusteAtoTravadoModal } from './AjusteAtoTravadoModal';
 import { MonthStepper } from './MonthStepper';
 import { ComissaoParcelasLista, ComissaoTravadas, parcelasComissaoDetalhe, parcelasComissaoIguais } from './ComissaoParcelas';
@@ -125,6 +127,12 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     : 1;
 
   const [isPdfModalOpen, setIsPdfModalOpen] = useState<boolean>(false);
+  // Janela "Antes de exportar" (confere imobiliária/corretor/e-mail/telefone) e os dados confirmados nela:
+  // valem só para o PDF atual — não alteram a ficha nem o cadastro do usuário; somem ao fechar o PDF.
+  const [isAntesExportarOpen, setIsAntesExportarOpen] = useState<boolean>(false);
+  const [dadosPdf, setDadosPdf] = useState<DadosCorretorPdf | null>(null);
+  const simulationDataPdf = useMemo(() => aplicarDadosCorretorNoPdf(simulationData, dadosPdf), [simulationData, dadosPdf]);
+  const fecharPdf = () => { setIsPdfModalOpen(false); setDadosPdf(null); };
   const [isFirstHomeLocal, setIsFirstHomeLocal] = useState<boolean>(simulationData.isFirstHome ?? true);
 
   const [valAtoManual, setValAtoManualRaw] = useState<number | null>(null);
@@ -2503,7 +2511,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setIsPdfModalOpen(true)}
+              onClick={() => setIsAntesExportarOpen(true)}
               className="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed flex-1 shrink-0 bg-morar-50 hover:bg-morar-100 text-morar-700"
               title="Exportar Ficha de Análise em PDF / Imprimir"
             >
@@ -3600,15 +3608,24 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
         <strong>Informações importantes:</strong> Estas informações referem-se apenas a uma simulação comercial e análise preliminar de crédito. As condições finais da operação e a efetivação dos resultados dependem de análise e aprovação formal junto ao agente financeiro e à construtora.
       </div>
 
+      {/* JANELA INTERMEDIÁRIA "ANTES DE EXPORTAR" */}
+      {isAntesExportarOpen && (
+        <AntesDeExportarModal
+          dadosIniciais={dadosIniciaisDoPdf(simulationData)}
+          onCancelar={() => setIsAntesExportarOpen(false)}
+          onContinuar={(dados) => { setDadosPdf(dados); setIsAntesExportarOpen(false); setIsPdfModalOpen(true); }}
+        />
+      )}
+
       {/* MODAL DE EXPORTAÇÃO PDF */}
       {currentProd && currentCond && (
         <PdfExportModal
           isOpen={isPdfModalOpen}
-          onClose={() => setIsPdfModalOpen(false)}
+          onClose={fecharPdf}
           pdfSettings={pdfSettings}
           product={currentProd}
           condition={currentCond}
-          simulationData={simulationData}
+          simulationData={simulationDataPdf}
           selectedTorre={selectedTorre}
           selectedUnidade={selectedUnidade}
           fase={fase}
