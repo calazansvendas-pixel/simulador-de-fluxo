@@ -569,7 +569,7 @@ export const PdfExportModalMorar: React.FC<PdfExportModalMorarProps> = ({
                       </div>
                     )}
 
-                    {isAtoPremiadoEnabled && (
+                    {isAtoPremiadoEnabled && desconto > 0 && (
                     <div className="flex justify-between items-center py-1 border-b border-slate-100 px-1">
                       <span className="text-slate-600 font-medium">
                         Ato Premiado: <strong className={isAtoPremiadoEnabled ? 'text-emerald-700' : 'text-slate-500'}>{isAtoPremiadoEnabled ? 'Ativo' : 'Não Utilizado'}</strong>
@@ -578,11 +578,13 @@ export const PdfExportModalMorar: React.FC<PdfExportModalMorarProps> = ({
                     </div>
                     )}
 
-                    {/* Sempre exibida, mesmo zerada. */}
+                    {/* Só aparece quando a Carta na Manga está ativa e com valor concedido (> 0). */}
+                    {cartaNaManga > 0 && (
                     <div className="flex justify-between items-center py-1 border-b border-slate-100 px-1">
                       <span className="text-slate-600 font-medium pr-2">Carta na Manga para Cliente:</span>
                       <strong className="text-amber-700 font-semibold shrink-0">{fmt(cartaNaManga)}</strong>
                     </div>
+                    )}
 
                     <div className="flex justify-between items-center py-1 border-b border-slate-100 px-1">
                       <span className="text-slate-600 font-medium">Max Financ:</span>
