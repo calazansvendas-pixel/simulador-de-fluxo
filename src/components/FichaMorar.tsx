@@ -21,6 +21,8 @@ import { PdfExportModalMorar, MorarFaixa } from './PdfExportModalMorar';
 import { MonthStepper } from './MonthStepper';
 import { ComissaoParcelasLista, ComissaoTravadas, parcelasComissaoDetalhe, parcelasComissaoIguais } from './ComissaoParcelas';
 import { MiniSwitch } from './MiniSwitch';
+import { AntesDeExportarModal } from './AntesDeExportarModal';
+import { DadosCorretorPdf, aplicarDadosCorretorNoPdf, dadosIniciaisDoPdf } from '../utils/dadosCorretorPdf';
 import { AjusteAtoTravadoModal } from './AjusteAtoTravadoModal';
 import { FichaMorarTopBar } from './FichaMorarTopBar';
 import { FichaMorarActionBar } from './FichaMorarActionBar';
@@ -168,6 +170,12 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
     return () => { cancelado = true; };
   }, [cargoUsuario, condicaoKindParaConfig]);
   const [isPdfModalOpen, setIsPdfModalOpen] = useState<boolean>(false);
+  // Janela "Antes de exportar" (confere imobiliária/corretor/e-mail/telefone) e os dados confirmados nela:
+  // valem só para o PDF atual — não alteram a ficha nem o cadastro do usuário; somem ao fechar o PDF.
+  const [isAntesExportarOpen, setIsAntesExportarOpen] = useState<boolean>(false);
+  const [dadosPdf, setDadosPdf] = useState<DadosCorretorPdf | null>(null);
+  const simulationDataPdf = useMemo(() => aplicarDadosCorretorNoPdf(simulationData, dadosPdf), [simulationData, dadosPdf]);
+  const fecharPdf = () => { setIsPdfModalOpen(false); setDadosPdf(null); };
   const [isFirstHomeLocal, setIsFirstHomeLocal] = useState<boolean>(simulationData.isFirstHome ?? true);
 
   // Estados dos Blocos de Pagamento Morar
@@ -2564,7 +2572,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
           onLimpar={handleResetFicha}
           onSaveSimulation={handleSaveSimulation}
           isSavingSimulation={isSavingSimulation}
-          onOpenPdfExport={() => setIsPdfModalOpen(true)}
+          onOpenPdfExport={() => setIsAntesExportarOpen(true)}
         />
 
         <FichaMorarTopBar
@@ -3607,16 +3615,25 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
         </div>
       </div>
 
+      {/* JANELA INTERMEDIÁRIA "ANTES DE EXPORTAR" */}
+      {isAntesExportarOpen && (
+        <AntesDeExportarModal
+          dadosIniciais={dadosIniciaisDoPdf(simulationData)}
+          onCancelar={() => setIsAntesExportarOpen(false)}
+          onContinuar={(dados) => { setDadosPdf(dados); setIsAntesExportarOpen(false); setIsPdfModalOpen(true); }}
+        />
+      )}
+
       {/* MODAL DE EXPORTAÇÃO PDF ESPECÍFICO MORAR */}
       {isPdfModalOpen && (
         <PdfExportModalMorar
           isOpen={isPdfModalOpen}
-          onClose={() => setIsPdfModalOpen(false)}
+          onClose={fecharPdf}
           pdfSettings={pdfSettings}
           comprometimentoPorSerieVisivel={telaSettings.mostrarComprometimentoPorSerie ?? true}
           product={currentProd}
           condition={currentCond}
-          simulationData={simulationData}
+          simulationData={simulationDataPdf}
           selectedTorre={selectedTorre}
           selectedUnidade={selectedUnidade}
           fase={fase}
