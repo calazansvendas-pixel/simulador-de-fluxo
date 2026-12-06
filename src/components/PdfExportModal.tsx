@@ -687,40 +687,44 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                       <span className="text-[9px] font-bold uppercase text-slate-400 block border-b border-[rgba(226,232,240,0.6)] pb-0.5 mb-1 whitespace-nowrap">
                         Recursos Cliente
                       </span>
-                      <div className="flex justify-between items-center py-0.5 border-b border-[rgba(226,232,240,0.4)]">
+                      <div className="flex justify-between items-center py-0.5 border-b border-[rgba(226,232,240,0.4)] last:border-b-0">
                         <span className="text-slate-600">Renda:</span>
                         <strong className="text-slate-800 font-semibold">{fmt(income)}</strong>
                       </div>
-                      <div className="flex justify-between items-center py-0.5 border-b border-[rgba(226,232,240,0.4)]">
+                      <div className="flex justify-between items-center py-0.5 border-b border-[rgba(226,232,240,0.4)] last:border-b-0">
                         <span className="text-slate-600">Subsídio:</span>
                         <strong className="text-emerald-600 font-semibold">{fmt(subsidyEfetivo)}</strong>
                       </div>
-                      <div className="flex justify-between items-center py-0.5 border-b border-[rgba(226,232,240,0.4)]">
+                      <div className="flex justify-between items-center py-0.5 border-b border-[rgba(226,232,240,0.4)] last:border-b-0">
                         <span className="text-slate-600">FGTS:</span>
                         <strong className="text-morar-600 font-semibold">{fmt(fgtsEfetivo)}</strong>
                       </div>
                       {descontoConstrutora > 0 && (
-                        <div className="flex justify-between items-center py-0.5 border-b border-[rgba(226,232,240,0.4)]">
+                        <div className="flex justify-between items-center py-0.5 border-b border-[rgba(226,232,240,0.4)] last:border-b-0">
                           <span className="text-slate-600">Desconto Construtora:</span>
                           <strong className="text-amber-700 font-semibold">{fmt(descontoConstrutora)}</strong>
                         </div>
                       )}
 
                       {descontoAVista > 0 && (
-                        <div className="flex justify-between items-center py-0.5 border-b border-[rgba(226,232,240,0.4)]">
+                        <div className="flex justify-between items-center py-0.5 border-b border-[rgba(226,232,240,0.4)] last:border-b-0">
                           <span className="text-slate-600">Desconto à Vista:</span>
                           <strong className="text-amber-700 font-semibold">{fmt(descontoAVista)}</strong>
                         </div>
                       )}
-                      <div className="flex justify-between items-center py-0.5 border-b border-[rgba(226,232,240,0.4)]">
-                        <span className="text-slate-600">Desc. Ato:</span>
-                        <strong className="text-emerald-600 font-semibold">{fmt(descontoAto)}</strong>
-                      </div>
-                      {/* Sempre exibida, mesmo zerada. */}
-                      <div className="flex justify-between items-center py-0.5">
-                        <span className="text-slate-600 pr-2">Carta na Manga para Cliente:</span>
-                        <strong className="text-amber-700 font-semibold shrink-0">{fmt(cartaNaManga)}</strong>
-                      </div>
+                      {/* Descontos e Carta na Manga só aparecem quando efetivamente concedidos (> 0). */}
+                      {descontoAto > 0 && (
+                        <div className="flex justify-between items-center py-0.5 border-b border-[rgba(226,232,240,0.4)] last:border-b-0">
+                          <span className="text-slate-600">Desc. Ato:</span>
+                          <strong className="text-emerald-600 font-semibold">{fmt(descontoAto)}</strong>
+                        </div>
+                      )}
+                      {cartaNaManga > 0 && (
+                        <div className="flex justify-between items-center py-0.5">
+                          <span className="text-slate-600 pr-2">Carta na Manga para Cliente:</span>
+                          <strong className="text-amber-700 font-semibold shrink-0">{fmt(cartaNaManga)}</strong>
+                        </div>
+                      )}
                     </div>
 
                     <div className="bg-[rgba(248,250,252,0.7)] p-2.5 rounded-lg border border-slate-100 space-y-1">
@@ -849,7 +853,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                   </h3>
 
                   {/* LINHA SUPERIOR COM 3 COLUNAS IGUAIS (ATO IMÓVEL, ITBI NO ATO, ATO PREMIADO) */}
-                  <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div className={`grid ${descontoAto > 0 ? 'grid-cols-3' : 'grid-cols-2'} gap-2 text-xs`}>
                     <div className="bg-slate-50 p-2 rounded-lg border border-[rgba(226,232,240,0.8)] text-center flex flex-col justify-between">
                       <span className="block text-[9px] font-bold text-slate-500 uppercase mb-1 whitespace-nowrap">
                         Ato (Imóvel)
@@ -868,6 +872,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                       </strong>
                     </div>
 
+                    {descontoAto > 0 && (
                     <div className="bg-[rgba(255,251,235,0.6)] p-2 rounded-lg border border-amber-200 text-center flex flex-col justify-between">
                       <span className="block text-[9px] font-bold text-amber-800 uppercase mb-1 whitespace-nowrap">
                         Ato Premiado
@@ -876,6 +881,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                         {fmt(descontoAto)}
                       </strong>
                     </div>
+                    )}
                   </div>
 
                   {/* LINHA INFERIOR COM 2 COLUNAS IGUAIS (50% CADA): 1ª MENSAL (30 DIAS) E 2ª MENSAL (60 DIAS) */}
