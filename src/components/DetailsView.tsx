@@ -36,6 +36,8 @@ interface DetailsViewProps {
   condition: CommercialCondition | null;
   products?: Product[];
   currentDate?: string;
+  /** Muda a cada "Nova Simulação" do cabeçalho: redefine o card Fluxo de Entrada. */
+  reinicioSimulacao: number;
   onSelectProduct?: (product: Product, conditionId: string) => void;
   onSelectCondition?: (condition: CommercialCondition, targetTab?: ActiveTab) => void;
   // Condições liberadas para o usuário (chaves de CONDICOES_APP); undefined = sem restrição.
@@ -50,6 +52,8 @@ interface DetailsViewProps {
   onSimulacaoReabertaConsumida?: () => void;
   onUnitSelectChange: (productId: string, unit: SelectedUnit) => void;
   onBackToSimulator: () => void;
+  /** Aviso de dados incompletos: vai à tela inicial sem encerrar o atendimento. */
+  onCompletarDados: () => void;
   onNavigateToImport: (productId: string) => void;
   onShowToast: (message: string) => void;
   // Cargo de quem está logado — decide o que aparece no PDF exportado,
@@ -63,6 +67,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   condition,
   products = [],
   currentDate,
+  reinicioSimulacao,
   onSelectProduct,
   onSelectCondition,
   condicoesLiberadas,
@@ -73,6 +78,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   onSimulacaoReabertaConsumida,
   onUnitSelectChange,
   onBackToSimulator,
+  onCompletarDados,
   onNavigateToImport,
   tabelasCarregadas = true,
   onShowToast,
@@ -362,6 +368,17 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     }
   }, [currentProd?.id, currentCond?.id, currentCond?.numParcelas, condNumParcelas]);
 
+  // Trocar de Torre/Unidade (por qualquer caminho) ou iniciar "Nova Simulação" equivale a clicar em "Limpar" no card
+  // Fluxo de Entrada. Roda depois do render para já usar os padrões da nova torre (2ª Fase) e antes da
+  // hidratação de uma simulação salva, que por vir depois prevalece.
+  const chaveResetRef = useRef<string>([reinicioSimulacao, '', ''].join('|'));
+  useEffect(() => {
+    const chave = [reinicioSimulacao, selectedTorre, selectedUnidade].join('|');
+    if (chave === chaveResetRef.current) return;
+    chaveResetRef.current = chave;
+    redefinirFluxoEntrada();
+  }, [reinicioSimulacao, selectedTorre, selectedUnidade]);
+
   // Tabela vencida (data final de validade já passou em relação ao "Hoje é"
   // do cabeçalho) = trata como se não houvesse tabela nenhuma: zera as linhas
   // disponíveis para Torre/Unidade, bloqueando a simulação com preços
@@ -534,15 +551,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   const handleTorreChange = (torre: string) => {
     setSelectedTorre(torre);
     setSelectedUnidade('');
-    setDescontoConstrutoraAtivo(padraoConstrutoraLigado);
-    setCartaNaManga(0);
-    setCartaNaMangaAtiva(false);
-    setIsAtoPremiadoEnabled(padraoAtoLigado);
-    setIsPagamentoAVistaAtivoManual(false);
-    setDescontoVistaAtivo(false);
-    if (currentCond) {
-      setQtdMensais(condNumParcelas);
-    }
+    redefinirFluxoEntrada();
     if (currentProd) {
       onUnitSelectChange(currentProd.id, { torre, unidade: '' });
     }
@@ -550,15 +559,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
 
   const handleUnidadeChange = (unidade: string) => {
     setSelectedUnidade(unidade);
-    setDescontoConstrutoraAtivo(padraoConstrutoraLigado);
-    setCartaNaManga(0);
-    setCartaNaMangaAtiva(false);
-    setIsAtoPremiadoEnabled(padraoAtoLigado);
-    setIsPagamentoAVistaAtivoManual(false);
-    setDescontoVistaAtivo(false);
-    if (currentCond) {
-      setQtdMensais(condNumParcelas);
-    }
+    redefinirFluxoEntrada();
     if (currentProd) {
       onUnitSelectChange(currentProd.id, { torre: selectedTorre, unidade });
     }
@@ -607,31 +608,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   const handleResetFicha = () => {
     setSelectedTorre('');
     setSelectedUnidade('');
-    setValAtoManual(null);
-    setIsPagamentoAVistaAtivoManual(false);
-    setDescontoVistaAtivo(false);
-    setValAtoITBI(0);
-    setItbiAtoManualFloor(null);
-    setIsAtoPremiadoEnabled(padraoAtoLigado);
-    setValParc2(0);
-    setParc2InputText('');
-    setIsEditingParc2(false);
-    setValParc3(0);
-    setParc3InputText('');
-    setIsEditingParc3(false);
-    if (currentCond) {
-      setQtdMensais(condNumParcelas);
-    }
-    setPmMensalObraValorManual(null);
-    setPmMesesObraManual(null);
-    setPmChavesEnabled(true);
-    setPmSemestralIndividualEnabled({});
-    setPmSemestralValorManual({});
-    setPmSemestralDatasManual({});
-    setPmChavesValorManual(null); setPmLocks({});
-    setPmQtdPosObraManual(null);
-    setPmPosObraValorManual(null);
-    setComissaoParcelasManual(null); setComissaoTravadas({});
+    redefinirFluxoEntrada();
     if (currentProd) {
       onUnitSelectChange(currentProd.id, { torre: '', unidade: '' });
     }
@@ -1752,13 +1729,13 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPagamentoAVistaAtivoManual]);
 
-  // Função para resetar exclusivamente o Fluxo de Pagamento (Quadros 2 e 3)
   const handleToggleDescontoVistaDetails = (ligado: boolean) => {
     if (!isPagamentoAVistaAtivoManual) return;
     handleTogglePagamentoAVistaDetails(true, ligado);
   };
 
-  const limparFluxoPagamento = () => {
+  // Reset exclusivo do Fluxo de Pagamento (Quadros 2 e 3).
+  const redefinirFluxoEntrada = () => {
     setDescontoConstrutoraAtivo(padraoConstrutoraLigado);
     setCartaNaManga(0);
     setCartaNaMangaAtiva(false);
@@ -1785,6 +1762,11 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     setPmQtdPosObraManual(null);
     setPmPosObraValorManual(null);
     setComissaoParcelasManual(null); setComissaoTravadas({});
+  };
+
+  // Botão "Limpar" do card Fluxo de Entrada.
+  const limparFluxoPagamento = () => {
+    redefinirFluxoEntrada();
     if (onShowToast) {
       onShowToast('Fluxo de pagamento redefinido para as condições padrão.');
     }
@@ -2411,7 +2393,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   if (!isSimulationComplete) {
     return (
       <EmptySimulationNotice
-        onNavigateToSimulator={onBackToSimulator}
+        onNavigateToSimulator={onCompletarDados}
         missingItems={{
           income: !isIncomeValid,
           financing: !isFinancingValid,
@@ -3044,7 +3026,11 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
             valAtoITBI={valAtoITBI}
             valorTotalITBI={valorTotalITBI}
             isFirstHome={isFirstHomeLocal}
-            onToggleFirstHome={() => setIsFirstHomeLocal(prev => !prev)}
+            onToggleFirstHome={() => {
+              // Também no estado global, para a escolha sobreviver à troca de condição e ir para a simulação salva.
+              setIsFirstHomeLocal(!isFirstHomeLocal);
+              onSimulationDataChange?.({ ...simulationData, isFirstHome: !isFirstHomeLocal });
+            }}
             onITBIChange={(novoVal) => {
               setValAtoITBI(novoVal);
               // Guarda como piso manual — as próximas recalculagens (ex.: ao
