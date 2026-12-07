@@ -20,8 +20,8 @@ export function dataReferenciaSimulacao(dataReferencia?: string, agora: Date = n
 
 /**
  * A menor entre (data de referência + 5 dias corridos) e o teto, em DD/MM/AAAA.
- * Teto: a "data limite de validade" do empreendimento (YYYY-MM-DD) enquanto vigente, ou seja, igual ou
- * posterior à data de referência (mesmo em outro mês); vazia ou vencida, o último dia do mês dela.
+ * Teto: o último dia do mês da data de referência, que nunca é ultrapassado. A "data limite de validade"
+ * do empreendimento (YYYY-MM-DD) só o antecipa, enquanto vigente (igual ou posterior à data de referência).
  * Sem data de referência válida ("Hoje é" vazio), usa hoje.
  */
 export function calcularValidadeSimulacao(dataReferencia?: string, dataLimite?: string, agora: Date = new Date()): string {
@@ -32,8 +32,9 @@ export function calcularValidadeSimulacao(dataReferencia?: string, dataLimite?: 
   const prazo = new Date(Date.UTC(ano, mes - 1, dia + DIAS_DE_VALIDADE)).toISOString().slice(0, 10);
 
   // Datas YYYY-MM-DD comparam corretamente como texto.
+  const tetoMes = new Date(Date.UTC(ano, mes, 0)).toISOString().slice(0, 10);
   const limiteVigente = /^\d{4}-\d{2}-\d{2}$/.test(dataLimite || '') && dataLimite! >= base;
-  const teto = limiteVigente ? dataLimite! : new Date(Date.UTC(ano, mes, 0)).toISOString().slice(0, 10);
+  const teto = limiteVigente && dataLimite! < tetoMes ? dataLimite! : tetoMes;
 
   return (prazo < teto ? prazo : teto).split('-').reverse().join('/');
 }
