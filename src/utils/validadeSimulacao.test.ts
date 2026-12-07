@@ -20,6 +20,29 @@ describe('calcularValidadeSimulacao', () => {
     expect(calcularValidadeSimulacao('2026-04-28')).toBe('30/04/2026');
   });
 
+  it('sem data limite (vazia ou ausente), o teto é o último dia do mês', () => {
+    expect(calcularValidadeSimulacao('2026-12-07', '')).toBe('12/12/2026');
+    expect(calcularValidadeSimulacao('2026-12-29', '')).toBe('31/12/2026');
+    expect(calcularValidadeSimulacao('2026-12-29', undefined)).toBe('31/12/2026');
+  });
+
+  it('com data limite distante, vale base + 5 dias', () => {
+    expect(calcularValidadeSimulacao('2026-12-07', '2026-12-15')).toBe('12/12/2026');
+  });
+
+  it('limita na data limite do empreendimento', () => {
+    expect(calcularValidadeSimulacao('2026-12-13', '2026-12-15')).toBe('15/12/2026');
+  });
+
+  it('data limite já vencida continua sendo o teto', () => {
+    expect(calcularValidadeSimulacao('2026-12-20', '2026-12-15')).toBe('15/12/2026');
+  });
+
+  it('data limite em outro mês permite passar do fim do mês', () => {
+    expect(calcularValidadeSimulacao('2026-12-29', '2027-01-10')).toBe('03/01/2027');
+    expect(calcularValidadeSimulacao('2026-12-29', '2027-01-02')).toBe('02/01/2027');
+  });
+
   it('"Data da Simulação" usa a mesma data base da validade', () => {
     const agora = new Date('2026-12-07T01:30:00Z');
     expect(dataReferenciaSimulacao('2026-12-29', agora)).toBe('2026-12-29');
@@ -29,7 +52,7 @@ describe('calcularValidadeSimulacao', () => {
   it('sem "Hoje é", usa a data de São Paulo e não a de UTC', () => {
     // 01:30 UTC de 07/12 ainda é 22:30 de 06/12 em São Paulo.
     const agora = new Date('2026-12-07T01:30:00Z');
-    expect(calcularValidadeSimulacao(undefined, agora)).toBe('11/12/2026');
-    expect(calcularValidadeSimulacao('', agora)).toBe('11/12/2026');
+    expect(calcularValidadeSimulacao(undefined, undefined, agora)).toBe('11/12/2026');
+    expect(calcularValidadeSimulacao('', undefined, agora)).toBe('11/12/2026');
   });
 });

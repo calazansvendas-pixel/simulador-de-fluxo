@@ -140,6 +140,8 @@ export const imoveisService = {
     delivery_date_phase2?: string;
     conditions?: unknown;
     is_featured?: boolean;
+    // '' apaga a data limite; ausente mantém o que está no banco.
+    data_limite_validade?: string;
     tabela_valid_from?: string;
     tabela_valid_to?: string;
     tabela_file_name?: string;
@@ -158,6 +160,7 @@ export const imoveisService = {
       };
       if (emp.conditions !== undefined) payload.conditions_json = empacotarJson(emp.conditions);
       if (emp.is_featured !== undefined) payload.is_featured = emp.is_featured;
+      if (emp.data_limite_validade !== undefined) payload.data_limite_validade = emp.data_limite_validade || null;
       // valid_from/valid_to espelham tabela_valid_from/to (o App lê os tabela_*).
       if (emp.tabela_valid_from !== undefined) { payload.tabela_valid_from = emp.tabela_valid_from; payload.valid_from = emp.tabela_valid_from; payload.vigencia_inicio = emp.tabela_valid_from; }
       if (emp.tabela_valid_to !== undefined) { payload.tabela_valid_to = emp.tabela_valid_to; payload.valid_to = emp.tabela_valid_to; payload.vigencia_fim = emp.tabela_valid_to; }

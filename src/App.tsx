@@ -185,6 +185,8 @@ export default function App({ perfil, onSair }: AppProps) {
               deliveryDatePhase2: dbEmp.delivery_date_phase2 || existing.deliveryDatePhase2,
               isFeatured: dbEmp.is_featured !== undefined && dbEmp.is_featured !== null ? dbEmp.is_featured : existing.isFeatured,
               conditions: dbConditions || existing.conditions,
+              // null no banco = data limite apagada; campo ausente = nunca foi cadastrada.
+              dataLimiteValidade: dbEmp.data_limite_validade !== undefined ? (dbEmp.data_limite_validade || '') : existing.dataLimiteValidade,
               tableInfo: currentTableInfo
             };
           }));
@@ -639,7 +641,8 @@ export default function App({ perfil, onSair }: AppProps) {
       delivery_date_phase1: updatedProduct.deliveryDatePhase1 || updatedProduct.deliveryDate,
       delivery_date_phase2: updatedProduct.deliveryDatePhase2,
       conditions: updatedProduct.conditions,
-      is_featured: updatedProduct.isFeatured || false
+      is_featured: updatedProduct.isFeatured || false,
+      data_limite_validade: updatedProduct.dataLimiteValidade
     }).catch(e => console.warn('Aviso ao sincronizar política de crédito no Firestore:', e));
   };
 

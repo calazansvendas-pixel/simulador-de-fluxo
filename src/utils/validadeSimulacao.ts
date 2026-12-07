@@ -19,15 +19,20 @@ export function dataReferenciaSimulacao(dataReferencia?: string, agora: Date = n
 }
 
 /**
- * A menor entre (data de referência + 5 dias corridos) e o último dia do mês dela,
- * em DD/MM/AAAA. Sem data de referência válida ("Hoje é" vazio), usa hoje.
+ * A menor entre (data de referência + 5 dias corridos) e o teto, em DD/MM/AAAA.
+ * Teto: a "data limite de validade" do empreendimento (YYYY-MM-DD), se cadastrada, mesmo que já vencida
+ * ou em outro mês; sem ela, o último dia do mês da data de referência.
+ * Sem data de referência válida ("Hoje é" vazio), usa hoje.
  */
-export function calcularValidadeSimulacao(dataReferencia?: string, agora: Date = new Date()): string {
-  const [ano, mes, dia] = dataReferenciaSimulacao(dataReferencia, agora).split('-');
+export function calcularValidadeSimulacao(dataReferencia?: string, dataLimite?: string, agora: Date = new Date()): string {
+  const [ano, mes, dia] = dataReferenciaSimulacao(dataReferencia, agora).split('-').map(Number);
 
-  // Dia 0 do mês seguinte = último dia do mês (UTC, para o fuso não deslocar a data).
-  const ultimoDiaDoMes = new Date(Date.UTC(Number(ano), Number(mes), 0)).getUTCDate();
-  const diaFinal = Math.min(Number(dia) + DIAS_DE_VALIDADE, ultimoDiaDoMes);
+  // Contas em UTC, para o fuso não deslocar a data. Dia 0 do mês seguinte = último dia do mês.
+  const prazo = new Date(Date.UTC(ano, mes - 1, dia + DIAS_DE_VALIDADE)).toISOString().slice(0, 10);
+  const teto = /^\d{4}-\d{2}-\d{2}$/.test(dataLimite || '')
+    ? dataLimite!
+    : new Date(Date.UTC(ano, mes, 0)).toISOString().slice(0, 10);
 
-  return `${String(diaFinal).padStart(2, '0')}/${mes}/${ano}`;
+  // Datas YYYY-MM-DD comparam corretamente como texto.
+  return (prazo < teto ? prazo : teto).split('-').reverse().join('/');
 }

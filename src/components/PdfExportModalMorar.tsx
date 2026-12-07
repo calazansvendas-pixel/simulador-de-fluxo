@@ -34,6 +34,7 @@ export interface MorarFaixa {
 interface PdfExportModalMorarProps {
   /** "Hoje é" do cabeçalho, base da validade da simulação. */
   currentDate: string | undefined;
+  dataLimiteValidade: string | undefined;
   isOpen: boolean;
   onClose: () => void;
   pdfSettings: PdfExportSettings;
@@ -109,6 +110,7 @@ interface PdfExportModalMorarProps {
 
 export const PdfExportModalMorar: React.FC<PdfExportModalMorarProps> = ({
   currentDate,
+  dataLimiteValidade,
   isOpen,
   onClose,
   pdfSettings,
@@ -913,7 +915,7 @@ export const PdfExportModalMorar: React.FC<PdfExportModalMorarProps> = ({
             )}
 
             {/* RODAPÉ / AVISO LEGAL */}
-            <AvisoInformacoesImportantes destino="pdf" dataReferencia={currentDate} />
+            <AvisoInformacoesImportantes destino="pdf" dataReferencia={currentDate} dataLimite={dataLimiteValidade} />
 
           </div>
 
