@@ -8,6 +8,7 @@ import { waitForStyledPaint, captureStyledCanvas, inlineLiveStylesheets } from '
 import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
 import { larguraMinimaBarra, rotuloBarraDireita } from './RotuloBarra';
+import { AvisoInformacoesImportantes } from './AvisoInformacoesImportantes';
 import { ResponsiveContainer, BarChart, CartesianGrid, XAxis, YAxis, Bar, Cell, LabelList } from 'recharts';
 import logoMorar from '../assets/brand';
 
@@ -1055,9 +1056,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
             </div>
 
             {/* RODAPÉ / AVISO LEGAL */}
-            <div className="bg-[rgba(255,251,235,0.5)] p-2.5 rounded-xl border border-amber-200 text-[9.5px] text-amber-900 leading-relaxed text-justify mt-2">
-              <strong>Informações importantes:</strong> Estas informações referem-se apenas a uma simulação comercial e análise preliminar de crédito. As condições finais da operação e a efetivação dos resultados dependem de análise e aprovação formal junto ao agente financeiro e à construtora.
-            </div>
+            <AvisoInformacoesImportantes destino="pdf" />
 
           </div>
         </div>

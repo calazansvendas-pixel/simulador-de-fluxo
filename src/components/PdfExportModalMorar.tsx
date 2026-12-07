@@ -9,6 +9,7 @@ import { waitForStyledPaint, captureStyledCanvas, inlineLiveStylesheets } from '
 import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
 import { larguraMinimaBarra, rotuloBarraDireita } from './RotuloBarra';
+import { AvisoInformacoesImportantes } from './AvisoInformacoesImportantes';
 import { PieChart as RechartsPieChart, Pie, Cell, ResponsiveContainer, BarChart, CartesianGrid, XAxis, YAxis, Bar, LabelList } from 'recharts';
 
 export interface MorarPieDatum {
@@ -907,10 +908,8 @@ export const PdfExportModalMorar: React.FC<PdfExportModalMorarProps> = ({
             </div>
             )}
 
-            {/* RODAPÉ OFICIAL MORAR / CAIXA */}
-            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-[10.5px] text-slate-600 leading-relaxed text-justify mt-3 shadow-2xs">
-              <strong>Informações importantes:</strong> Os resultados obtidos representam apenas uma simulação e não valem como proposta, pois estão sujeitos a alterações de acordo com a apuração da capacidade de pagamento e a aprovação de crédito a ser efetuada pela CAIXA e MORAR. Poderão haver alterações das taxas e das demais condições, sem aviso prévio. A contratação está condicionada à disponibilidade de recursos para sua região e ao atendimento das exigências do PMCMV.
-            </div>
+            {/* RODAPÉ / AVISO LEGAL */}
+            <AvisoInformacoesImportantes destino="pdf" />
 
           </div>
 
