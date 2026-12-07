@@ -133,6 +133,9 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
   const [deliveryDatePhase1, setDeliveryDatePhase1] = useState<string>('');
   const [deliveryDatePhase2, setDeliveryDatePhase2] = useState<string>('');
   const [isFeatured, setIsFeatured] = useState<boolean>(false);
+  // Recarrega só quando o empreendimento ou o valor gravado mudam, para os salvamentos automáticos de
+  // outros campos não apagarem uma data ainda não salva.
+  const [dataLimiteValidade, setDataLimiteValidade] = useState<string>('');
 
   // String states for flexible decimal and numeric inputs (accepts both ',' and '.')
   const [numParcelasStr, setNumParcelasStr] = useState<string>('72');
@@ -494,6 +497,10 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
   const [isNewConditionModalOpen, setIsNewConditionModalOpen] = useState<boolean>(false);
   const [newConditionName, setNewConditionName] = useState<string>('');
   const newCondInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setDataLimiteValidade(activeProd?.dataLimiteValidade || '');
+  }, [activeProductId, activeProd?.dataLimiteValidade]);
 
   // Sync state when active product changes. `products` muda a cada salvamento
   // (inclusive os disparados por este próprio componente, como trocar de fase
@@ -1212,6 +1219,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
       deliveryDatePhase1,
       deliveryDatePhase2,
       isFeatured,
+      dataLimiteValidade,
       numParcelas: isCurrentMorar ? (parsedMesesObra + parsedMesesPos) : parsedNumParcelas,
       conditions: updatedConditions
     };
@@ -1508,7 +1516,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
         {/* FORMULÁRIO DE EDIÇÃO DO EMPREENDIMENTO */}
         <div className="space-y-5 text-xs pt-1">
           <fieldset disabled={somenteLeitura} className="min-w-0">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
                 Nome do Empreendimento *
@@ -1543,6 +1551,31 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
                 onChange={(e) => setDeliveryDatePhase2(e.target.value)}
                 className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-900 focus:bg-white focus:outline-none focus:border-morar-600 cursor-pointer"
               />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Data limite de validade da simulação
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="date"
+                  aria-label="Data limite de validade da simulação"
+                  value={dataLimiteValidade}
+                  onChange={(e) => setDataLimiteValidade(e.target.value)}
+                  className="flex-1 min-w-0 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-900 focus:bg-white focus:outline-none focus:border-morar-600 cursor-pointer"
+                />
+                {dataLimiteValidade && !somenteLeitura && (
+                  <button
+                    type="button"
+                    onClick={() => setDataLimiteValidade('')}
+                    className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer shrink-0"
+                  >
+                    Limpar
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 text-[10px] text-slate-400">Vazio = último dia do mês. Vale após salvar a política.</p>
             </div>
           </div>
 
