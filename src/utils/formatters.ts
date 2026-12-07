@@ -136,17 +136,41 @@ export interface ColumnDef {
   key: string;
   label: string;
   match: (norm: string) => boolean;
+  // Quando há mais de uma coluna candidata, vence a de menor número (empate: a mais à esquerda).
+  // Sem isto, vale a primeira que casar.
+  prioridade?: (norm: string) => number;
 }
+
+// Título de medida (área, metragem, m²): nunca é a coluna da unidade nem a do preço.
+const ehTituloDeMedida = (norm: string) => /AREA|PRIVATIVA|METRAGEM|QUINTAL|GARDEN|TERRACO|\bM2?\b/.test(norm);
+
+const TITULOS_EXATOS_UNIDADE = ['UNIDADE', 'APTO', 'APARTAMENTO', 'APT', 'UNID'];
+const TITULOS_EXATOS_PRECO = [
+  'PRECO', 'PRECO DE VENDA', 'PRECO VENDA', 'PRECO DE TABELA', 'PRECO TABELA',
+  'VALOR DE VENDA', 'VALOR VENDA', 'VALOR DE TABELA', 'VALOR TABELA'
+];
 
 export const COLUMN_DEFINITIONS: ColumnDef[] = [
   { key: "Fase", label: "Fase", match: norm => norm.includes("FASE") },
   { key: "TORRE", label: "TORRE", match: norm => norm.includes("TORRE") || norm.includes("BLOCO") },
-  { key: "UNIDADE", label: "UNIDADE", match: norm => norm.includes("UNIDADE") || norm.includes("APTO") || norm.includes("APT") },
+  {
+    key: "UNIDADE",
+    label: "UNIDADE",
+    match: norm => (TITULOS_EXATOS_UNIDADE.includes(norm) || norm.includes("UNIDADE") || norm.includes("APT") || norm.includes("APARTAMENTO"))
+      && !ehTituloDeMedida(norm) && !/PRECO|VALOR|AVALIAC|STATUS|SITUACAO|TIPO/.test(norm),
+    prioridade: norm => TITULOS_EXATOS_UNIDADE.includes(norm) ? 0 : 1
+  },
   { key: "ÁREA PRIVATIVA M² - APTO", label: "ÁREA PRIVATIVA M² - APTO", match: norm => (norm.includes("PRIVATIVA") || norm.includes("METRAGEM") || (norm.includes("AREA") && !norm.includes("QUINTAL") && !norm.includes("GARDEN") && !norm.includes("TERRACO"))) },
   { key: "ÁREA QUINTAL M²", label: "ÁREA QUINTAL M²", match: norm => norm.includes("QUINTAL") || norm.includes("GARDEN") || norm.includes("TERRACO") },
   { key: "TIPOLOGIA", label: "TIPOLOGIA", match: norm => norm.includes("TIPOLOGIA") || norm.includes("TIPOLOG") || norm.includes("QUARTO") || norm.includes("DORM") },
   { key: "AVALIAÇÃO", label: "AVALIAÇÃO", match: norm => (norm.includes("AVALIAC") || norm.includes("AVAL")) && !norm.includes("ITBI") && !norm.includes("REGISTRO") },
-  { key: "PREÇO", label: "PREÇO", match: norm => (norm.includes("PRECO") || norm.includes("VALOR") || norm.includes("TABELA") || norm.includes("VENDA")) && !norm.includes("AVALIAC") && !norm.includes("ITBI") && !norm.includes("REGISTRO") && !norm.includes("CARTOR") && !norm.includes("SINAL") && !norm.includes("FINANC") },
+  {
+    key: "PREÇO",
+    label: "PREÇO",
+    match: norm => (norm.includes("PRECO") || norm.includes("VALOR") || norm.includes("TABELA") || norm.includes("VENDA")) && !norm.includes("AVALIAC") && !norm.includes("ITBI") && !norm.includes("REGISTRO") && !norm.includes("CARTOR") && !norm.includes("SINAL") && !norm.includes("FINANC")
+      && !ehTituloDeMedida(norm) && !/STATUS|SITUACAO|\bDATA\b/.test(norm),
+    prioridade: norm => TITULOS_EXATOS_PRECO.includes(norm) ? 0 : norm.includes("PRECO") ? 1 : 2
+  },
   {
     key: "ITBI + Registro 1º Imóvel",
     label: "ITBI + Registro 1º Imóvel",

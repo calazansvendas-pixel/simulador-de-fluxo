@@ -2,8 +2,9 @@ import React, { useState, useRef } from 'react';
 import { FileCheck, CheckCircle, AlertCircle, Trash2, CalendarClock, UploadCloud, Search, XCircle, Table as TableIcon, CheckCircle2, AlertTriangle, Loader2, Archive, ChevronDown, ChevronUp } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Product, TableInfo } from '../types';
-import { COLUMN_DEFINITIONS, formatCurrency, formatArea, normalizeHeader, parseCurrency, parseM2Number, isTabelaVencida, formatDateBr } from '../utils/formatters';
+import { COLUMN_DEFINITIONS, formatCurrency, formatArea, parseCurrency, parseM2Number, isTabelaVencida, formatDateBr } from '../utils/formatters';
 import { imoveisService } from '../services/imoveisService';
+import { identificarColunas, precoDeTabelaValido, avisoDePrecoInvalido } from '../utils/colunasDaTabela';
 
 interface ImportTableViewProps {
   products: Product[];
@@ -75,6 +76,7 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
     fileName: string;
   } | null>(null);
 
+  const [erroImportacao, setErroImportacao] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [savingMsg, setSavingMsg] = useState('');
 
@@ -135,6 +137,7 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
       setValidFrom(activeProd.tableInfo?.validFrom || monthDefaults.validFrom);
       setValidTo(activeProd.tableInfo?.validTo || monthDefaults.validTo);
       setTempParsedData(null);
+      setErroImportacao(null);
       setLookupTorre('');
       setLookupUnidade('');
     }
@@ -146,6 +149,7 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || !e.target.files[0]) return;
     const file = e.target.files[0];
+    setErroImportacao(null);
 
     const reader = new FileReader();
     reader.onload = (evt) => {
@@ -177,68 +181,13 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
           return;
         }
 
-        // Detecta a linha de cabeçalho e o índice de cada coluna PELO NOME (não por posição
-        // fixa): cada tabela de venda pode ter as colunas em ordem/posição diferente, então
-        // não dá pra assumir que "ITBI 1º Imóvel" está sempre na mesma letra de coluna.
-        // Testa as primeiras linhas da planilha e usa a que casar com mais nomes conhecidos
-        // (COLUMN_DEFINITIONS, definidos em utils/formatters.ts).
-        let headerRowIndex = -1;
-        let colIndices: Record<string, number> = {};
-        let bestScore = -1;
-
-        const maxHeaderRowsToScan = Math.min(jsonData.length, 6);
-        for (let r = 0; r < maxHeaderRowsToScan; r++) {
-          const row = jsonData[r];
-          if (!row || !Array.isArray(row)) continue;
-
-          const rowMatches: Record<string, number> = {};
-          row.forEach((cell, idx) => {
-            const norm = normalizeHeader(cell);
-            if (!norm) return;
-            for (const def of COLUMN_DEFINITIONS) {
-              if (rowMatches[def.key] === undefined && def.match(norm)) {
-                rowMatches[def.key] = idx;
-                break;
-              }
-            }
-          });
-
-          const score = Object.keys(rowMatches).length;
-          if (score > bestScore) {
-            bestScore = score;
-            colIndices = rowMatches;
-            headerRowIndex = r;
-          }
-        }
+        // Colunas identificadas pelo nome do cabeçalho (ver utils/colunasDaTabela.ts).
+        const { linhaCabecalho: headerRowIndex, colunas: colIndices, reconhecidas } = identificarColunas(jsonData);
 
         // Exige um mínimo de colunas reconhecidas pelo nome para confiar no cabeçalho detectado
-        if (headerRowIndex === -1 || bestScore < 5) {
+        if (headerRowIndex === -1 || reconhecidas < 5) {
           onShowToast("Não foi possível identificar as colunas pelo nome do cabeçalho. Confira se a planilha tem uma linha com os nomes das colunas (TORRE, UNIDADE, PREÇO, ITBI, etc).");
           return;
-        }
-
-        // Algumas planilhas têm um cabeçalho mesclado verticalmente numa coluna específica
-        // (ex.: uma célula mesclada com "ITBI+Registro" numa linha e "1º Imóvel" na linha
-        // logo abaixo/acima) — como o texto de uma célula mesclada só existe na célula-âncora
-        // do Excel, a coluna vizinha "some" nessa linha e o nome não bate com nada. Para as
-        // colunas que ainda não foram reconhecidas na linha de cabeçalho escolhida, tenta de
-        // novo combinando o texto dela com o da linha imediatamente acima e abaixo, coluna a
-        // coluna, antes de considerar a coluna realmente ausente.
-        const linhasVizinhasCabecalho = [headerRowIndex - 1, headerRowIndex, headerRowIndex + 1].filter(r => r >= 0 && r < jsonData.length);
-        const totalColunasVizinhas = linhasVizinhasCabecalho.reduce((max, r) => Math.max(max, (jsonData[r] as any[])?.length || 0), 0);
-        const colunasJaUsadas = new Set(Object.values(colIndices));
-        for (let idx = 0; idx < totalColunasVizinhas; idx++) {
-          if (colunasJaUsadas.has(idx)) continue;
-          const textoCombinado = linhasVizinhasCabecalho.map(r => String((jsonData[r] as any[])?.[idx] ?? '')).join(' ');
-          const normCombinado = normalizeHeader(textoCombinado);
-          if (!normCombinado) continue;
-          for (const def of COLUMN_DEFINITIONS) {
-            if (colIndices[def.key] === undefined && def.match(normCombinado)) {
-              colIndices[def.key] = idx;
-              colunasJaUsadas.add(idx);
-              break;
-            }
-          }
         }
 
         const colFase = colIndices["Fase"];
@@ -292,6 +241,7 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
         ];
 
         const filteredRows: (string | number)[][] = [];
+        const unidadesSemPreco: string[] = [];
 
         // Itera a partir da linha de dados (Linha 3 / índice 2 até o fim das unidades)
         for (let r = headerRowIndex + 1; r < jsonData.length; r++) {
@@ -365,6 +315,10 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
             continue;
           }
 
+          if (!precoDeTabelaValido(rawRow[colPreco])) {
+            unidadesSemPreco.push(`${cleanTorre}-${unidadeStr}`);
+          }
+
           // Validação e isolamento do ITBI (manter estritamente a taxa de registro, sem embutir o preço do imóvel)
           if (preco > 50000 && itbi1 > preco) {
             itbi1 = Math.max(0, Math.round((itbi1 - preco) * 100) / 100);
@@ -387,6 +341,16 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
           ]);
         }
 
+        // Uma única unidade sem preço bloqueia a planilha inteira: nada vai para a prévia nem para o salvamento.
+        if (unidadesSemPreco.length > 0) {
+          const aviso = avisoDePrecoInvalido(unidadesSemPreco);
+          setTempParsedData(null);
+          setErroImportacao(aviso);
+          onShowToast(aviso);
+          if (fileInputRef.current) fileInputRef.current.value = ''; // permite reenviar o mesmo arquivo
+          return;
+        }
+
         setTempParsedData({
           headers: mappedHeaders,
           rows: filteredRows,
@@ -407,6 +371,7 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
   const handleClear = () => {
     const monthDefaults = getCurrentMonthDates();
     setTempParsedData(null);
+    setErroImportacao(null);
     setValidFrom(monthDefaults.validFrom);
     setValidTo(monthDefaults.validTo);
     setLookupTorre('');
@@ -733,6 +698,12 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
                 Formatos aceitos: Microsoft Excel (.xlsx, .xls) ou CSV — Leitura da aba Estudo (Status)
               </p>
             </div>
+            {erroImportacao && (
+              <div role="alert" className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
+                <p className="text-xs font-semibold text-rose-800">{erroImportacao}</p>
+              </div>
+            )}
           </div>
 
           {/* CAMPO DE CONSULTA POR TORRE E UNIDADE */}
