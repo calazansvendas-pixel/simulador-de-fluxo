@@ -198,6 +198,8 @@ export interface Product {
   deliveryDate?: string;
   deliveryDatePhase1?: string;
   deliveryDatePhase2?: string;
+  /** Teto (YYYY-MM-DD) da validade das simulações; vazio = último dia do mês. */
+  dataLimiteValidade?: string;
   conditions: CommercialCondition[];
   tableInfo: TableInfo;
   options?: string[];

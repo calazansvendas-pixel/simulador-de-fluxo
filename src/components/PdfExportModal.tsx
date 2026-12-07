@@ -28,6 +28,7 @@ export interface PdfComprometimentoDatum {
 interface PdfExportModalProps {
   /** "Hoje é" do cabeçalho, base da validade da simulação. */
   currentDate: string | undefined;
+  dataLimiteValidade: string | undefined;
   isOpen: boolean;
   onClose: () => void;
   pdfSettings: PdfExportSettings;
@@ -107,6 +108,7 @@ interface PdfExportModalProps {
 
 export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   currentDate,
+  dataLimiteValidade,
   isOpen,
   onClose,
   pdfSettings,
@@ -1060,7 +1062,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
             </div>
 
             {/* RODAPÉ / AVISO LEGAL */}
-            <AvisoInformacoesImportantes destino="pdf" dataReferencia={currentDate} />
+            <AvisoInformacoesImportantes destino="pdf" dataReferencia={currentDate} dataLimite={dataLimiteValidade} />
 
           </div>
         </div>

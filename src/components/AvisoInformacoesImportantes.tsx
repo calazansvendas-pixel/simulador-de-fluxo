@@ -12,11 +12,13 @@ interface Props {
   destino: keyof typeof ESTILOS;
   /** "Hoje é" do cabeçalho (YYYY-MM-DD). */
   dataReferencia: string | undefined;
+  /** Data limite de validade cadastrada na política do empreendimento (YYYY-MM-DD). */
+  dataLimite: string | undefined;
 }
 
-export const AvisoInformacoesImportantes: React.FC<Props> = ({ destino, dataReferencia }) => (
+export const AvisoInformacoesImportantes: React.FC<Props> = ({ destino, dataReferencia, dataLimite }) => (
   <div className={ESTILOS[destino]}>
     <strong>Informações importantes:</strong> Estas informações referem-se apenas a uma simulação comercial e análise preliminar de crédito. As condições finais da operação e a efetivação dos resultados dependem de análise e aprovação formal junto ao agente financeiro e à construtora.
-    <p className="mt-1 font-bold">Simulação válida até {calcularValidadeSimulacao(dataReferencia)}</p>
+    <p className="mt-1 font-bold">Simulação válida até {calcularValidadeSimulacao(dataReferencia, dataLimite)}</p>
   </div>
 );

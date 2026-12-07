@@ -3587,7 +3587,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
       </div>
 
       {/* RODAPÉ: AVISO LEGAL FULL-WIDTH (ABAIXO DO GRID DE 2 COLUNAS) */}
-      <AvisoInformacoesImportantes destino="tela" dataReferencia={currentDate} />
+      <AvisoInformacoesImportantes destino="tela" dataReferencia={currentDate} dataLimite={currentProd?.dataLimiteValidade} />
 
       {/* JANELA INTERMEDIÁRIA "ANTES DE EXPORTAR" */}
       {isAntesExportarOpen && (
@@ -3602,6 +3602,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
       {isPdfModalOpen && (
         <PdfExportModalMorar
           currentDate={currentDate}
+          dataLimiteValidade={currentProd?.dataLimiteValidade}
           isOpen={isPdfModalOpen}
           onClose={fecharPdf}
           pdfSettings={pdfSettings}
