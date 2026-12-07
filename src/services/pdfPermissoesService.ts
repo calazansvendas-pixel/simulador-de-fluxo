@@ -3,6 +3,7 @@ import { db } from '../lib/firebaseClient';
 import { idSeguro, mensagemDeErro } from '../lib/firestoreUtils';
 import { Cargo, PdfConditionKind, PdfExportSettings, PdfExportSettingsByKind } from '../types';
 import { DEFAULT_PDF_EXPORT_SETTINGS, DEFAULT_PDF_EXPORT_SETTINGS_BY_KIND } from '../utils/pdfExport';
+import { lerPermissaoOuNull } from '../utils/leituraDePermissoes';
 
 /*
  * ESTRUTURA DO FIRESTORE — CONFIGURAÇÃO DE EXPORTAÇÃO DE PDF POR CARGO
@@ -12,7 +13,8 @@ import { DEFAULT_PDF_EXPORT_SETTINGS, DEFAULT_PDF_EXPORT_SETTINGS_BY_KIND } from
  * condição comercial, o que aparece no PDF exportado. Qualquer pessoa logada
  * pode LER (é o que decide o que ela mesma vê ao exportar); só o Administrador
  * grava (ver firestore.rules). Um cargo sem documento ainda mostra tudo (ver
- * DEFAULT_PDF_EXPORT_SETTINGS em src/utils/pdfExport.ts).
+ * DEFAULT_PDF_EXPORT_SETTINGS em src/utils/pdfExport.ts); já uma FALHA de leitura
+ * nunca libera nada: a exportação é bloqueada (ver utils/leituraDePermissoes.ts).
  */
 
 interface PdfSettingsRow {
@@ -46,14 +48,13 @@ function rowParaSettings(row: PdfSettingsRow): PdfExportSettings {
 export const pdfPermissoesService = {
   // Usado no momento de exportar: o que este cargo pode ver no PDF desta
   // condição. Sem documento configurado ainda para o cargo/condição, mostra tudo.
-  async carregarConfiguracaoParaExportar(cargo: Cargo, condicao: PdfConditionKind): Promise<PdfExportSettings> {
-    try {
-      const snap = await getDoc(doc(db, 'pdf_export_settings_por_cargo', idSeguro(cargo, condicao)));
-      if (!snap.exists()) return { ...DEFAULT_PDF_EXPORT_SETTINGS };
-      return rowParaSettings(snap.data() as PdfSettingsRow);
-    } catch {
-      return { ...DEFAULT_PDF_EXPORT_SETTINGS };
-    }
+  // `null` = não foi possível ler (rede/offline/permissão): quem chama deve bloquear a exportação.
+  async carregarConfiguracaoParaExportar(cargo: Cargo, condicao: PdfConditionKind): Promise<PdfExportSettings | null> {
+    return lerPermissaoOuNull(
+      () => getDoc(doc(db, 'pdf_export_settings_por_cargo', idSeguro(cargo, condicao))),
+      dados => rowParaSettings(dados as PdfSettingsRow),
+      DEFAULT_PDF_EXPORT_SETTINGS
+    );
   },
 
   // Usado na tela "Configurar Exportação PDF": todas as configurações já

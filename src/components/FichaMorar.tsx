@@ -10,12 +10,11 @@ import {
   Check,
   PieChart
 } from 'lucide-react';
-import { ActiveTab, Cargo, CommercialCondition, NegociacaoSnapshot, PdfConditionKind, PdfExportSettings, Product, SelectedUnit, SimulacaoReaberta, SimulationData, TelaVisibilitySettings } from '../types';
+import { ActiveTab, Cargo, CommercialCondition, NegociacaoSnapshot, PdfConditionKind, Product, SelectedUnit, SimulacaoReaberta, SimulationData, TelaVisibilitySettings } from '../types';
 import { formatCurrency, formatArea, parseCurrency, formatDeliveryText, isTabelaVencida, formatDateBr, formatDateMonthYear, formatMesAno, indiceMesDeDataIso, indiceMesDeTexto, getTodayLocalISO } from '../utils/formatters';
 import { ensureProductConditions, calculateMorarFlowEngine, resolverDescontoEComissaoApartada, resolverTetoAtoComDesconto, resolveConditionForTorre, resolveConditionForUnit, isApenasFaseObra, resolverDescontoConstrutora, resolverCartaNaMangaMaximo, isCartaNaMangaHabilitada, getConditionKind } from '../utils/calculations';
-import { DEFAULT_PDF_EXPORT_SETTINGS } from '../utils/pdfExport';
 import { DEFAULT_TELA_VISIBILITY_SETTINGS } from '../utils/telaVisibility';
-import { pdfPermissoesService } from '../services/pdfPermissoesService';
+import { useExportacaoPdf } from '../hooks/useExportacaoPdf';
 import { telaVisibilidadeService } from '../services/telaVisibilidadeService';
 import { PdfExportModalMorar, MorarFaixa } from './PdfExportModalMorar';
 import { MonthStepper } from './MonthStepper';
@@ -160,15 +159,15 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
   const condicaoKindParaConfig: PdfConditionKind = isComissaoApartada ? 'sinal-morar-comissao-apartada' : 'sinal-morar';
 
   // O que este cargo pode ver no PDF exportado — definido pelo Administrador
-  // em "Configurar Exportação de PDF". Começa mostrando tudo até a busca
-  // terminar, pra nunca travar a exportação.
-  const [pdfSettings, setPdfSettings] = useState<PdfExportSettings>(DEFAULT_PDF_EXPORT_SETTINGS);
-  useEffect(() => {
-    let cancelado = false;
-    pdfPermissoesService.carregarConfiguracaoParaExportar(cargoUsuario, condicaoKindParaConfig)
-      .then(settings => { if (!cancelado) setPdfSettings(settings); });
-    return () => { cancelado = true; };
-  }, [cargoUsuario, condicaoKindParaConfig]);
+  // em "Configurar Exportação de PDF". A leitura acontece ao clicar em exportar; se
+  // falhar, a exportação é bloqueada (ver useExportacaoPdf).
+  const { permissoesPdf, abrirExportacao } = useExportacaoPdf({
+    cargo: cargoUsuario,
+    condicao: condicaoKindParaConfig,
+    incluirVisibilidadeDaTela: true,
+    onLiberar: () => setIsAntesExportarOpen(true),
+    onShowToast
+  });
 
   // O que este cargo pode ver NA TELA (independente do PDF) — definido pelo
   // Administrador em "Configurar Visibilidade dos Quadros".
@@ -2549,7 +2548,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
           onLimpar={handleResetFicha}
           onSaveSimulation={handleSaveSimulation}
           isSavingSimulation={isSavingSimulation}
-          onOpenPdfExport={() => setIsAntesExportarOpen(true)}
+          onOpenPdfExport={abrirExportacao}
         />
 
         <FichaMorarTopBar
@@ -3605,14 +3604,14 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
       )}
 
       {/* MODAL DE EXPORTAÇÃO PDF ESPECÍFICO MORAR */}
-      {isPdfModalOpen && (
+      {isPdfModalOpen && permissoesPdf && (
         <PdfExportModalMorar
           currentDate={currentDate}
           dataLimiteValidade={currentProd?.dataLimiteValidade}
           isOpen={isPdfModalOpen}
           onClose={fecharPdf}
-          pdfSettings={pdfSettings}
-          comprometimentoPorSerieVisivel={telaSettings.mostrarComprometimentoPorSerie ?? true}
+          pdfSettings={permissoesPdf.pdf}
+          comprometimentoPorSerieVisivel={permissoesPdf.tela?.mostrarComprometimentoPorSerie ?? true}
           product={currentProd}
           condition={currentCond}
           simulationData={simulationDataPdf}
