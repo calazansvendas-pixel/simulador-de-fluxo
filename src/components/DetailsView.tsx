@@ -8,6 +8,7 @@ import { PieChart as RechartsPieChart, Pie, Cell, Tooltip as RechartsTooltip, Re
 import { ActiveTab, Cargo, CommercialCondition, NegociacaoSnapshot, Product, SelectedUnit, SimulacaoReaberta, SimulationData, TelaVisibilitySettings } from '../types';
 import { formatCurrency, formatArea, parseCurrency, formatDateMonthYear, formatDeliveryText, formatForEdit, isTabelaVencida, formatDateBr, getTodayLocalISO } from '../utils/formatters';
 import { calculatePolicyRiskValues, ensureProductConditions, calcularParcelaPrice, resolveConditionForTorre, resolverDescontoConstrutora, resolverCartaNaMangaMaximo, isCartaNaMangaHabilitada, resolverTetoAtoComDesconto, resolverTetoAtoComDescontoEComissao, getConditionKind, isApenasFaseObra, calcularParcelamentoMorar, calcularDescontoAtoPremiado, ATO_PREMIADO_PCT_PADRAO, monthsBetweenDates, subtractMonthsFromDate, contarSemestraisJunhoDezembro, gerarDatasSemestrais, ConditionKind } from '../utils/calculations';
+import { itbiParcelavelNoTeto, extraNoAtoPorTravaDaParcela } from '../utils/bancoDireto';
 import { CONDICOES_APP } from '../config/telasApp';
 import { CLASSE_BOTAO_APARTAR_ATIVO, CLASSE_BOTAO_APARTAR_INATIVO, CONDICOES_BASE, ROTULO_CONDICAO_BASE, condicaoAlternadaComissao, condicaoBaseDe, isComissaoApartadaKind, telaDaCondicao } from '../utils/condicoesBase';
 import { DEFAULT_TELA_VISIBILITY_SETTINGS } from '../utils/telaVisibility';
@@ -1242,7 +1243,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   if (hasUnitSelected && price > 0) {
     // Laço externo: migra para "ITBI no Ato" (nunca para o Ato (Imóvel), que é
     // uma conta à parte) o quanto do ITBI ainda sem alocação não cabe dentro do
-    // teto de risco/renda apurado (riscoMaximo) — mesmo espírito do mecanismo já
+    // teto de risco/renda apurado (riscoMaximo − Taxa Bancária) — mesmo espírito do mecanismo já
     // usado no Sinal c/ Morar (itbiAtoSugerido): quando a Qtd. Mensais diminui e
     // sobra menos espaço pra parcelar, o ITBI cede primeiro, e só o que ainda
     // faltar depois disso é que segue inflando o Ato (Imóvel) via pagamentoAto,
@@ -1251,8 +1252,8 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     // Risco Imóvel), então cada tentativa refina a anterior.
     let resultado = resolverAtoPremiado(saldoITBIEfetivo);
     for (let i = 0; i < 20; i++) {
-      const novoSaldoEfetivo = Math.max(0, Math.min(saldoITBIAntesDaMigracao, resultado.riscoMaximo));
-      if (Math.abs(novoSaldoEfetivo - saldoITBIEfetivo) < 0.01) break;
+      const novoSaldoEfetivo = itbiParcelavelNoTeto(saldoITBIAntesDaMigracao, resultado.riscoMaximo, resultado.taxaBancaria);
+      if (Math.abs(novoSaldoEfetivo - saldoITBIEfetivo) < 0.005) break;
       saldoITBIEfetivo = novoSaldoEfetivo;
       resultado = resolverAtoPremiado(saldoITBIEfetivo);
     }
@@ -1483,9 +1484,6 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   // ITBI_Restante = Math.max(0, DespesasCartorariasTotal - PagamentoITBINoAto)
   // ProSolutoTotalComITBI = ProSolutoSinalRestante + ITBI_Restante
   const itbiRestante = saldoITBI;
-  const proSolutoTotalParceladoSemTravaParcela = hasUnitSelected
-    ? Math.max(0, proSolutoSinalRestanteSemTravaParcela + itbiRestante)
-    : 0;
 
   // TRAVA DA PARCELA NO TETO DE RISCO (o mesmo riscoMaximoApuradoBruto usado
   // acima para sugerir o Ato — min(25% do imóvel, X% da renda presente-valorado)):
@@ -1509,25 +1507,19 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   // taxa — assim (Pró-Soluto + Taxa) nunca passa do teto (ex.: 20,00%, nunca 20,04%). Quando quem manda é o Sinal
   // Mínimo (há folga no teto), nada é subtraído de novo: o Ato fica no mínimo e o Pró-Soluto leva todo o restante.
   // O excedente sobre o teto migra para o Ato (Imóvel).
-  const excessoRiscoParcela = (hasUnitSelected && riscoMaximoApuradoBruto > 0)
-    ? Math.max(0, proSolutoTotalParceladoSemTravaParcela - riscoMaximoApuradoTX)
+  // SEGUNDA TRAVA (comprometimento da RENDA sobre a PARCELA FINAL): a parcela Price usa a base BRUTA
+  // (pró-soluto ÷ (1 − taxa)), que não pode passar do valor presente do teto de renda (vpValRiscoRenda).
+  const extraAtoPorTravaParcela = hasUnitSelected
+    ? extraNoAtoPorTravaDaParcela({
+        proSolutoSinalRestante: proSolutoSinalRestanteSemTravaParcela,
+        itbiRestante,
+        riscoMaximoBruto: riscoMaximoApuradoBruto,
+        riscoMaximoSemTaxa: riscoMaximoApuradoTX,
+        vpRiscoRenda: vpValRiscoRenda,
+        renda: income,
+        taxaAssinaturaContratoPct
+      })
     : 0;
-  const extraAtoPorTravaParcelaRisco = Math.round(excessoRiscoParcela * 100) / 100;
-
-  // SEGUNDA TRAVA (teto de comprometimento da RENDA sobre a PARCELA FINAL): a parcela Price é
-  // calculada sobre a base BRUTA (pró-soluto líquido da taxa ÷ (1 − taxa)). A trava acima compara
-  // o pró-soluto ainda líquido com o teto BRUTO, então a taxa bancária reinflava a base e a
-  // parcela passava do teto (ex.: 35% → 35,1%). Aqui o excesso é medido na base bruta contra o
-  // valor presente do teto de renda (vpValRiscoRenda = PMT máx. da política trazido a valor
-  // presente na mesma taxa/prazo) e a diferença migra para o Ato (Imóvel).
-  const fatorLiquidoTaxa = taxaAssinaturaContratoPct < 100 ? (1 - taxaAssinaturaContratoPct / 100) : 1;
-  const proSolutoAposTravaRisco = Math.max(0, proSolutoTotalParceladoSemTravaParcela - extraAtoPorTravaParcelaRisco);
-  const baseBrutaAposTravaRisco = fatorLiquidoTaxa > 0 ? proSolutoAposTravaRisco / fatorLiquidoTaxa : proSolutoAposTravaRisco;
-  const excessoBaseRenda = (hasUnitSelected && income > 0)
-    ? Math.max(0, baseBrutaAposTravaRisco - Math.max(0, vpValRiscoRenda))
-    : 0;
-  const extraAtoPorTravaRenda = Math.ceil(excessoBaseRenda * fatorLiquidoTaxa * 100) / 100;
-  const extraAtoPorTravaParcela = Math.round((extraAtoPorTravaParcelaRisco + extraAtoPorTravaRenda) * 100) / 100;
 
   atoAposMensais += extraAtoPorTravaParcela;
   const proSolutoSinalRestante = Math.max(0, proSolutoSinalRestanteSemTravaParcela - extraAtoPorTravaParcela);
