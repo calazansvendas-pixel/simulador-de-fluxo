@@ -817,6 +817,7 @@ export default function App({ perfil, onSair }: AppProps) {
               }}
               onShowToast={showToast}
               cargoUsuario={perfil.cargo}
+              vinculoUsuario={{ nome: perfil.nomeCompleto, imobiliaria: perfil.imobiliaria }}
               tabelasCarregadas={tabelasCarregadas}
             />
           )}
@@ -849,6 +850,7 @@ export default function App({ perfil, onSair }: AppProps) {
               }}
               onShowToast={showToast}
               cargoUsuario={perfil.cargo}
+              vinculoUsuario={{ nome: perfil.nomeCompleto, imobiliaria: perfil.imobiliaria }}
               condicoesLiberadas={condicoesLiberadas}
               onSimulationDataChange={setSimulationData}
             />
