@@ -1597,6 +1597,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
         sinalMinimo: sinalMinimoVal,
         atoITBI: itbiAtoManualFloor ?? 0,
         isAtoPremiadoEnabled,
+        atoPremiadoPct: pctAtoPremiadoCond,
         isComissaoApartada,
         pctComissaoApartada: pctComissaoApartadaCond
       });
@@ -1726,6 +1727,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
         sinalMinimo: sinalMinimoVal,
         atoITBI: itbiAtoManualFloor ?? 0,
         isAtoPremiadoEnabled,
+        atoPremiadoPct: pctAtoPremiadoCond,
         atoManual: atoManualParam,
         isComissaoApartada,
         pctComissaoApartada: pctComissaoApartadaCond
@@ -1785,6 +1787,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
         sinalMinimo: sinalMinimoVal,
         atoITBI: itbiAtoManualFloor ?? 0,
         isAtoPremiadoEnabled,
+        atoPremiadoPct: pctAtoPremiadoCond,
         atoManual: atoManualParam,
         isComissaoApartada,
         pctComissaoApartada: pctComissaoApartadaCond
