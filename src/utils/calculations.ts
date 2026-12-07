@@ -19,7 +19,12 @@ export interface FinancialParams {
   sinalMinimo?: number;
   // % do Ato Premiado (0 a 1). Vem da política do empreendimento. Ausente → 10%.
   atoPremiadoPct?: number;
+  // Taxa de Assinatura de Contrato da política, em % (ex: 0.35). Ausente → 0,2003%; 0 é respeitado.
+  taxaAssinaturaContratoPct?: number;
 }
+
+/** Só para produtos antigos sem a taxa cadastrada na Política de Crédito. */
+export const TAXA_BANCARIA_PCT_PADRAO = 0.2003;
 
 export interface SimulationResult {
   maxFinanciamento: number;
@@ -1609,8 +1614,9 @@ export function calcularSimulacaoFluxo(params: FinancialParams): SimulationResul
   const proSolutoTotal = Math.max(0, totalComITBI - atoEfetivo - aportesExtras);
   const proSolutoRestante = Math.max(0, proSolutoTotal - itbiRegistro);
 
-  // A dedução da taxa bancária (0,2003%) ocorre EXCLUSIVAMENTE na base de cálculo da Tabela Price (PMT)
-  const taxaBancaria = proSolutoTotal * 0.002003;
+  // A dedução da taxa bancária ocorre EXCLUSIVAMENTE na base de cálculo da Tabela Price (PMT)
+  const taxaBancariaPct = params.taxaAssinaturaContratoPct ?? TAXA_BANCARIA_PCT_PADRAO;
+  const taxaBancaria = proSolutoTotal * (taxaBancariaPct / 100);
   const baseLiquidaParcela = Math.max(0, proSolutoTotal - taxaBancaria);
   
   const valorParcela = calcularPricePMT(baseLiquidaParcela, jurosMensal, prazoMeses);
@@ -1788,7 +1794,8 @@ export function calculatePolicyRiskValues(
     prazoMeses: numParcelas,
     taxaJurosMensal: appliedRatePct,
     sinalMinimo: sinalMinimoNum > 0 ? sinalMinimoNum : 2000,
-    atoPremiadoPct: cond.atoPremiadoPct
+    atoPremiadoPct: cond.atoPremiadoPct,
+    taxaAssinaturaContratoPct: cond.taxaAssinaturaContratoPct
   });
 
   return {
