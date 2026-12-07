@@ -3605,7 +3605,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       </div>
 
       {/* RODAPÉ: AVISO LEGAL FULL-WIDTH (ABAIXO DO GRID DE 2 COLUNAS) */}
-      <AvisoInformacoesImportantes destino="tela" />
+      <AvisoInformacoesImportantes destino="tela" dataReferencia={currentDate} />
 
       {/* JANELA INTERMEDIÁRIA "ANTES DE EXPORTAR" */}
       {isAntesExportarOpen && (
@@ -3619,6 +3619,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       {/* MODAL DE EXPORTAÇÃO PDF */}
       {currentProd && currentCond && (
         <PdfExportModal
+          currentDate={currentDate}
           isOpen={isPdfModalOpen}
           onClose={fecharPdf}
           pdfSettings={pdfSettings}

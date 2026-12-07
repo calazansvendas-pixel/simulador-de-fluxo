@@ -5,6 +5,7 @@ import type { SavedSimulationRecord } from './components/SavedSimulationsView';
 import { INITIAL_PRODUCTS } from './data/initialProducts';
 import { ensureProductConditions, getConditionKind, ConditionKind } from './utils/calculations';
 import { getTodayLocalISO, addMonthsLocalISO } from './utils/formatters';
+import { hojeEmSaoPaulo } from './utils/validadeSimulacao';
 import { TELAS_APP } from './config/telasApp';
 
 import { Header } from './components/Header';
@@ -86,9 +87,10 @@ export default function App({ perfil, onSair }: AppProps) {
   // isSidebarCollapsed, que só controla a largura (ícone x completo) do menu
   // estático em telas médias/grandes. Ver Sidebar.tsx.
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
-  const [currentDate, setCurrentDate] = useState<string>(
-    getTodayLocalISO()
-  );
+  // "Hoje é": só Administrador/proprietário altera; para os demais é sempre a data real de hoje.
+  const podeEditarData = ehAdministrador || perfil.proprietario;
+  const [dataEscolhida, setDataEscolhida] = useState<string | null>(null);
+  const currentDate = (podeEditarData ? dataEscolhida : null) ?? hojeEmSaoPaulo();
 
   // Sinaliza se ESTE carregamento remapeou um produto do id legado 'amoras' para
   // AMORAS_ID — só nesse caso existe uma migração real a empurrar para o Firestore.
@@ -717,7 +719,8 @@ export default function App({ perfil, onSair }: AppProps) {
       <Header
         hideSidebarToggle={isTelaCalculo}
         currentDate={currentDate}
-        onDateChange={setCurrentDate}
+        onDateChange={setDataEscolhida}
+        podeEditarData={podeEditarData}
         onResetAll={handleResetAll}
         onToggleSidebar={() => {
           // Um botão só: em md+ alterna largura (ícone x completo) do menu
