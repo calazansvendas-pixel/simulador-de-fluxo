@@ -9,6 +9,7 @@ import { waitForStyledPaint, captureStyledCanvas, inlineLiveStylesheets } from '
 import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
 import { larguraMinimaBarra, rotuloBarraDireita } from './RotuloBarra';
+import { dataReferenciaSimulacao } from '../utils/validadeSimulacao';
 import { AvisoInformacoesImportantes } from './AvisoInformacoesImportantes';
 import { PieChart as RechartsPieChart, Pie, Cell, ResponsiveContainer, BarChart, CartesianGrid, XAxis, YAxis, Bar, LabelList } from 'recharts';
 
@@ -31,6 +32,8 @@ export interface MorarFaixa {
 }
 
 interface PdfExportModalMorarProps {
+  /** "Hoje é" do cabeçalho, base da validade da simulação. */
+  currentDate: string | undefined;
   isOpen: boolean;
   onClose: () => void;
   pdfSettings: PdfExportSettings;
@@ -105,6 +108,7 @@ interface PdfExportModalMorarProps {
 }
 
 export const PdfExportModalMorar: React.FC<PdfExportModalMorarProps> = ({
+  currentDate,
   isOpen,
   onClose,
   pdfSettings,
@@ -417,7 +421,7 @@ export const PdfExportModalMorar: React.FC<PdfExportModalMorarProps> = ({
               {pdfSettings.mostrarDataSimulacao && (
                 <div className="bg-morar-50 text-morar-700 border border-morar-200 px-3 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shadow-2xs shrink-0 flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5 text-morar-600 shrink-0" />
-                  <span>Data da Simulação: {formatDateBr()}</span>
+                  <span>Data da Simulação: {formatDateBr(dataReferenciaSimulacao(currentDate))}</span>
                 </div>
               )}
             </div>
@@ -909,7 +913,7 @@ export const PdfExportModalMorar: React.FC<PdfExportModalMorarProps> = ({
             )}
 
             {/* RODAPÉ / AVISO LEGAL */}
-            <AvisoInformacoesImportantes destino="pdf" />
+            <AvisoInformacoesImportantes destino="pdf" dataReferencia={currentDate} />
 
           </div>
 

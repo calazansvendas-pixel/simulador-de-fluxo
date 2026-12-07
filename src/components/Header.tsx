@@ -5,6 +5,7 @@ import logoMorar from '../assets/brand';
 interface HeaderProps {
   currentDate: string;
   onDateChange: (date: string) => void;
+  podeEditarData: boolean;
   onResetAll: () => void;
   onToggleSidebar: () => void;
   onNavigateHome: () => void;
@@ -20,6 +21,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   currentDate,
   onDateChange,
+  podeEditarData,
   onResetAll,
   onToggleSidebar,
   onNavigateHome,
@@ -77,7 +79,9 @@ export const Header: React.FC<HeaderProps> = ({
               type="date"
               value={currentDate}
               onChange={(e) => onDateChange(e.target.value)}
-              className="bg-transparent border-none text-slate-900 font-semibold focus:outline-none cursor-pointer"
+              disabled={!podeEditarData}
+              title={podeEditarData ? undefined : 'Somente o Administrador pode alterar a data'}
+              className="bg-transparent border-none text-slate-900 font-semibold focus:outline-none cursor-pointer disabled:cursor-default"
             />
           </div>
 
