@@ -34,13 +34,21 @@ describe('calcularValidadeSimulacao', () => {
     expect(calcularValidadeSimulacao('2026-12-13', '2026-12-15')).toBe('15/12/2026');
   });
 
-  it('data limite já vencida continua sendo o teto', () => {
-    expect(calcularValidadeSimulacao('2026-12-20', '2026-12-15')).toBe('15/12/2026');
+  it('no próprio dia do vencimento, a data limite ainda vale', () => {
+    expect(calcularValidadeSimulacao('2026-12-15', '2026-12-15')).toBe('15/12/2026');
   });
 
-  it('data limite em outro mês permite passar do fim do mês', () => {
-    expect(calcularValidadeSimulacao('2026-12-29', '2027-01-10')).toBe('03/01/2027');
-    expect(calcularValidadeSimulacao('2026-12-29', '2027-01-02')).toBe('02/01/2027');
+  it('data limite vencida é ignorada: vale base + 5 dias', () => {
+    expect(calcularValidadeSimulacao('2026-12-20', '2026-12-15')).toBe('25/12/2026');
+  });
+
+  it('data limite vencida perto do fim do mês: limita no último dia do mês', () => {
+    expect(calcularValidadeSimulacao('2026-12-29', '2026-12-15')).toBe('31/12/2026');
+  });
+
+  it('data limite em outro mês não passa do fim do mês da data base', () => {
+    expect(calcularValidadeSimulacao('2026-12-29', '2027-01-10')).toBe('31/12/2026');
+    expect(calcularValidadeSimulacao('2026-12-29', '2027-01-02')).toBe('31/12/2026');
   });
 
   it('"Data da Simulação" usa a mesma data base da validade', () => {
