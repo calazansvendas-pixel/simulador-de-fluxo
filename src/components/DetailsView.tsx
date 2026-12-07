@@ -18,6 +18,7 @@ import { PdfExportModal } from './PdfExportModal';
 import { EmptySimulationNotice } from './EmptySimulationNotice';
 import { FluxoEntradaConstrutora } from './FluxoEntradaConstrutora';
 import { larguraMinimaBarra, rotuloBarraDireita } from './RotuloBarra';
+import { AvisoInformacoesImportantes } from './AvisoInformacoesImportantes';
 import { PmCampoEditavel } from './PmCampoEditavel';
 import { MiniSwitch } from './MiniSwitch';
 import { AntesDeExportarModal } from './AntesDeExportarModal';
@@ -3604,9 +3605,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       </div>
 
       {/* RODAPÉ: AVISO LEGAL FULL-WIDTH (ABAIXO DO GRID DE 2 COLUNAS) */}
-      <div className="bg-amber-50/60 p-3 rounded-xl border border-amber-200 text-xs text-amber-900 leading-relaxed text-justify shadow-sm">
-        <strong>Informações importantes:</strong> Estas informações referem-se apenas a uma simulação comercial e análise preliminar de crédito. As condições finais da operação e a efetivação dos resultados dependem de análise e aprovação formal junto ao agente financeiro e à construtora.
-      </div>
+      <AvisoInformacoesImportantes destino="tela" dataReferencia={currentDate} />
 
       {/* JANELA INTERMEDIÁRIA "ANTES DE EXPORTAR" */}
       {isAntesExportarOpen && (
@@ -3620,6 +3619,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       {/* MODAL DE EXPORTAÇÃO PDF */}
       {currentProd && currentCond && (
         <PdfExportModal
+          currentDate={currentDate}
           isOpen={isPdfModalOpen}
           onClose={fecharPdf}
           pdfSettings={pdfSettings}

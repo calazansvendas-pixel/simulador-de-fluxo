@@ -8,6 +8,8 @@ import { waitForStyledPaint, captureStyledCanvas, inlineLiveStylesheets } from '
 import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
 import { larguraMinimaBarra, rotuloBarraDireita } from './RotuloBarra';
+import { dataReferenciaSimulacao } from '../utils/validadeSimulacao';
+import { AvisoInformacoesImportantes } from './AvisoInformacoesImportantes';
 import { ResponsiveContainer, BarChart, CartesianGrid, XAxis, YAxis, Bar, Cell, LabelList } from 'recharts';
 import logoMorar from '../assets/brand';
 
@@ -24,6 +26,8 @@ export interface PdfComprometimentoDatum {
 }
 
 interface PdfExportModalProps {
+  /** "Hoje é" do cabeçalho, base da validade da simulação. */
+  currentDate: string | undefined;
   isOpen: boolean;
   onClose: () => void;
   pdfSettings: PdfExportSettings;
@@ -102,6 +106,7 @@ interface PdfExportModalProps {
 }
 
 export const PdfExportModal: React.FC<PdfExportModalProps> = ({
+  currentDate,
   isOpen,
   onClose,
   pdfSettings,
@@ -549,7 +554,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
               {pdfSettings.mostrarDataSimulacao && (
                 <div className="bg-morar-50 text-morar-700 border border-morar-200 px-3 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shadow-2xs shrink-0 flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5 text-morar-600 shrink-0" />
-                  <span>Data da Simulação: {formatDateBr()}</span>
+                  <span>Data da Simulação: {formatDateBr(dataReferenciaSimulacao(currentDate))}</span>
                 </div>
               )}
             </div>
@@ -1055,9 +1060,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
             </div>
 
             {/* RODAPÉ / AVISO LEGAL */}
-            <div className="bg-[rgba(255,251,235,0.5)] p-2.5 rounded-xl border border-amber-200 text-[9.5px] text-amber-900 leading-relaxed text-justify mt-2">
-              <strong>Informações importantes:</strong> Estas informações referem-se apenas a uma simulação comercial e análise preliminar de crédito. As condições finais da operação e a efetivação dos resultados dependem de análise e aprovação formal junto ao agente financeiro e à construtora.
-            </div>
+            <AvisoInformacoesImportantes destino="pdf" dataReferencia={currentDate} />
 
           </div>
         </div>

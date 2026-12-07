@@ -31,6 +31,7 @@ import { PainelFinanciamento } from './PainelFinanciamento';
 import { EmptySimulationNotice } from './EmptySimulationNotice';
 import { FluxoEntradaConstrutora } from './FluxoEntradaConstrutora';
 import { larguraMinimaBarra, rotuloBarraDireita } from './RotuloBarra';
+import { AvisoInformacoesImportantes } from './AvisoInformacoesImportantes';
 import { PieChart as RechartsPieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, LabelList } from 'recharts';
 
 import { imoveisService } from '../services/imoveisService';
@@ -3615,6 +3616,9 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
         </div>
       </div>
 
+      {/* RODAPÉ: AVISO LEGAL FULL-WIDTH (ABAIXO DO GRID DE 2 COLUNAS) */}
+      <AvisoInformacoesImportantes destino="tela" dataReferencia={currentDate} />
+
       {/* JANELA INTERMEDIÁRIA "ANTES DE EXPORTAR" */}
       {isAntesExportarOpen && (
         <AntesDeExportarModal
@@ -3627,6 +3631,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
       {/* MODAL DE EXPORTAÇÃO PDF ESPECÍFICO MORAR */}
       {isPdfModalOpen && (
         <PdfExportModalMorar
+          currentDate={currentDate}
           isOpen={isPdfModalOpen}
           onClose={fecharPdf}
           pdfSettings={pdfSettings}
