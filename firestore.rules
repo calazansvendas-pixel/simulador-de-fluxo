@@ -7,7 +7,9 @@ rules_version = '2';
 // Modelo (ver comentário no topo de src/services/authService.ts):
 //  - perfis/{uid}          dados privados; só a própria pessoa, o Administrador e
 //                          os superiores na hierarquia (campo `ancestrais`) leem.
-//  - perfis_publicos/{uid} espelho sem CPF/telefone/e-mail, legível por quem está logado.
+//  - perfis_publicos/{uid} espelho sem CPF/telefone/e-mail, legível por contas ativas.
+//  - Conta pendente ou pausada só acessa o próprio perfil.
+//  - Gravação de empreendimentos, unidades e tabelas: Administrador ou permissão individual.
 //  - O primeiro Administrador/proprietário é definido manualmente no Console.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -20,11 +22,38 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/perfis/$(request.auth.uid)).data;
     }
 
-    function ehAdmin() {
+    // Conta aprovada: tem perfil e o status é 'ativo' (pendente e pausado ficam de fora).
+    function ativo() {
       return logado()
         && exists(/databases/$(database)/documents/perfis/$(request.auth.uid))
-        && meuPerfil().cargo == 'Administrador'
         && meuPerfil().status == 'ativo';
+    }
+
+    function ehAdmin() {
+      return ativo() && meuPerfil().cargo == 'Administrador';
+    }
+
+    // Mesmo critério do app (canEditPolicies): Administrador ou permissão individual.
+    function podeEditarPoliticas() {
+      return ativo()
+        && (meuPerfil().cargo == 'Administrador' || meuPerfil().get('pode_editar_politicas', false) == true);
+    }
+
+    // Mesmo critério do app: Administrador ou tela "Importar Tabela" liberada no perfil.
+    function podeImportarTabela() {
+      return ativo()
+        && (meuPerfil().cargo == 'Administrador' || 'import-table' in meuPerfil().get('telas_liberadas', []));
+    }
+
+    // Campos do empreendimento que a importação da tabela grava (imoveisService.substituirTabelaEmpreendimento).
+    // A política de crédito (conditions_json), o destaque e a data limite ficam de fora.
+    function soCamposDaImportacao(campos) {
+      return campos.hasOnly([
+        'nome', 'delivery_date_phase1', 'delivery_date_phase2',
+        'tabela_valid_from', 'tabela_valid_to', 'valid_from', 'valid_to', 'vigencia_inicio', 'vigencia_fim',
+        'tabela_file_name', 'tabela_total_unidades', 'unidades_count', 'tabela_ativa',
+        'data_importacao_tabela', 'atualizado_em'
+      ]);
     }
 
     function ehProprietario() {
@@ -53,17 +82,25 @@ service cloud.firestore {
         && (!alterados.hasAny(['empreendimentos_liberados']) || temPermissaoDeEquipe('empreendimentos'));
     }
 
+    // Cargo "Administrador" é assunto só de Administrador: quem recebeu a edição de "Cargo" não
+    // promove ninguém a Administrador nem rebaixa quem já é (o que esvaziaria a marca de Dono).
+    function cargoForaDaAdministracao(alvo) {
+      return alvo.get('cargo', '') != 'Administrador'
+        && request.resource.data.get('cargo', '') != 'Administrador';
+    }
+
     function souSuperiorDe(dadosAtuais) {
       return request.auth.uid in dadosAtuais.ancestrais;
     }
 
     // --- Perfis (privado) ---------------------------------------------------
     match /perfis/{uid} {
-      allow get: if logado() && (request.auth.uid == uid || ehAdmin() || souSuperiorDe(resource.data));
+      allow get: if logado() && (request.auth.uid == uid || ehAdmin() || (ativo() && souSuperiorDe(resource.data)));
 
       allow list: if logado() && (
         ehAdmin()
         || (resource.data.ancestrais.hasAny([request.auth.uid])
+            && ativo()
             && meuPerfil().campos_editaveis_equipe.size() > 0)
       );
 
@@ -90,10 +127,14 @@ service cloud.firestore {
                       : (request.resource.data.proprietario == true
                          && resource.data.cargo == 'Administrador'
                          && resource.data.status == 'ativo')))))
-        // Gerente/Diretor autorizado edita só os campos liberados, só de quem está abaixo.
+        // Gerente/Diretor autorizado edita só os campos liberados, só de quem está abaixo,
+        // nunca o cadastro do proprietário.
         || (souSuperiorDe(resource.data)
             && meuPerfil().status == 'ativo'
-            && camposDeEquipeAutorizados(request.resource.data.diff(resource.data).affectedKeys()))
+            && resource.data.get('proprietario', false) != true
+            && camposDeEquipeAutorizados(request.resource.data.diff(resource.data).affectedKeys())
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo'])
+                || cargoForaDaAdministracao(resource.data)))
       );
 
       allow delete: if ehAdmin() && resource.data.proprietario != true;
@@ -101,7 +142,7 @@ service cloud.firestore {
 
     // --- Perfis (espelho público, sem dados sensíveis) -----------------------
     match /perfis_publicos/{uid} {
-      allow read: if logado();
+      allow read: if (logado() && request.auth.uid == uid) || ativo();
 
       allow create: if logado()
         && request.auth.uid == uid
@@ -112,44 +153,54 @@ service cloud.firestore {
       allow update: if logado() && (
         (ehAdmin() && (request.auth.uid == uid || !exists(/databases/$(database)/documents/perfis/$(uid))
                        || get(/databases/$(database)/documents/perfis/$(uid)).data.proprietario != true))
+        // O cargo verdadeiro é o de `perfis`. Só é consultado quando o cargo muda, para não
+        // estourar o limite de leituras das regras ao reorganizar uma equipe inteira num lote.
         || (souSuperiorDe(resource.data)
             && meuPerfil().status == 'ativo'
-            && camposDeEquipeAutorizados(request.resource.data.diff(resource.data).affectedKeys()))
+            && camposDeEquipeAutorizados(request.resource.data.diff(resource.data).affectedKeys())
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo'])
+                || cargoForaDaAdministracao(get(/databases/$(database)/documents/perfis/$(uid)).data)))
       );
 
       allow delete: if ehAdmin();
     }
 
-    // --- Configurações por cargo (todos leem, só Administrador grava) --------
+    // --- Configurações por cargo (contas ativas leem, só Administrador grava) -
     match /permissoes_padrao_por_cargo/{id} {
-      allow read: if logado();
+      allow read: if ativo();
       allow write: if ehAdmin();
     }
     match /empreendimentos_padrao_por_cargo/{id} {
-      allow read: if logado();
+      allow read: if ativo();
       allow write: if ehAdmin();
     }
     match /pdf_export_settings_por_cargo/{id} {
-      allow read: if logado();
+      allow read: if ativo();
       allow write: if ehAdmin();
     }
     match /tela_visibilidade_por_cargo/{id} {
-      allow read: if logado();
+      allow read: if ativo();
       allow write: if ehAdmin();
     }
 
-    // --- Empreendimentos, unidades e tabelas arquivadas (exigem login) -------
-    // A checagem fina de "quem edita Políticas" fica a cargo do app (a aba só
-    // aparece para quem tem a tela liberada); aqui só se fecha a porta para
-    // quem nem está logado.
+    // --- Empreendimentos, unidades e tabelas arquivadas ----------------------
+    // Leitura: qualquer conta ativa (é o que o corretor precisa para simular).
     match /empreendimentos/{id} {
-      allow read, write: if logado();
+      allow read: if ativo();
+      allow create: if podeEditarPoliticas()
+        || (podeImportarTabela() && soCamposDaImportacao(request.resource.data.keys()));
+      allow update: if podeEditarPoliticas()
+        || (podeImportarTabela() && soCamposDaImportacao(request.resource.data.diff(resource.data).affectedKeys()));
+      allow delete: if podeEditarPoliticas();
     }
+    // Editar Políticas também grava aqui porque excluir um empreendimento apaga unidades e tabelas.
     match /unidades/{id} {
-      allow read, write: if logado();
+      allow read: if ativo();
+      allow create, update, delete: if podeImportarTabela() || podeEditarPoliticas();
     }
     match /tabelas_arquivadas/{id} {
-      allow read, write: if logado();
+      allow read: if ativo();
+      allow create, update, delete: if podeImportarTabela() || podeEditarPoliticas();
     }
 
     // --- Simulações ----------------------------------------------------------
@@ -157,16 +208,16 @@ service cloud.firestore {
     // equipe" também vê as de quem está abaixo (via `ancestrais_criador`, a
     // cadeia de superiores do criador gravada no momento em que a proposta foi salva).
     match /simulacoes/{id} {
-      allow read: if logado() && (
+      allow read: if ativo() && (
         resource.data.criado_por == request.auth.uid
         || ehAdmin()
         || (meuPerfil().ver_propostas_equipe == true
             && resource.data.ancestrais_criador.hasAny([request.auth.uid]))
       );
-      allow create: if logado() && request.resource.data.criado_por == request.auth.uid;
-      allow update: if logado() && (resource.data.criado_por == request.auth.uid || ehAdmin())
+      allow create: if ativo() && request.resource.data.criado_por == request.auth.uid;
+      allow update: if ativo() && (resource.data.criado_por == request.auth.uid || ehAdmin())
         && request.resource.data.criado_por == resource.data.criado_por;
-      allow delete: if logado() && (resource.data.criado_por == request.auth.uid || ehAdmin());
+      allow delete: if ativo() && (resource.data.criado_por == request.auth.uid || ehAdmin());
     }
   }
 }

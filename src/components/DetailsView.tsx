@@ -5,14 +5,13 @@ import { PainelFinanciamento } from './PainelFinanciamento';
 import { ArrowLeft, RotateCcw, KeyRound, FileCheck2, Check, Coins, AlertTriangle, FileSpreadsheet, PieChart, Printer, ChevronDown, Save, Loader2, HandCoins, Phone } from 'lucide-react';
 import { formatarTelefoneBR } from '../utils/telefone';
 import { PieChart as RechartsPieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, BarChart, CartesianGrid, XAxis, YAxis, Bar, LabelList } from 'recharts';
-import { ActiveTab, Cargo, CommercialCondition, NegociacaoSnapshot, PdfExportSettings, Product, SelectedUnit, SimulacaoReaberta, SimulationData, TelaVisibilitySettings } from '../types';
+import { ActiveTab, Cargo, CommercialCondition, NegociacaoSnapshot, Product, SelectedUnit, SimulacaoReaberta, SimulationData, TelaVisibilitySettings } from '../types';
 import { formatCurrency, formatArea, parseCurrency, formatDateMonthYear, formatDeliveryText, formatForEdit, isTabelaVencida, formatDateBr, getTodayLocalISO } from '../utils/formatters';
 import { calculatePolicyRiskValues, ensureProductConditions, calcularParcelaPrice, resolveConditionForTorre, resolverDescontoConstrutora, resolverCartaNaMangaMaximo, isCartaNaMangaHabilitada, resolverTetoAtoComDesconto, resolverTetoAtoComDescontoEComissao, getConditionKind, isApenasFaseObra, calcularParcelamentoMorar, calcularDescontoAtoPremiado, ATO_PREMIADO_PCT_PADRAO, monthsBetweenDates, subtractMonthsFromDate, contarSemestraisJunhoDezembro, gerarDatasSemestrais, ConditionKind } from '../utils/calculations';
 import { CONDICOES_APP } from '../config/telasApp';
 import { CLASSE_BOTAO_APARTAR_ATIVO, CLASSE_BOTAO_APARTAR_INATIVO, CONDICOES_BASE, ROTULO_CONDICAO_BASE, condicaoAlternadaComissao, condicaoBaseDe, isComissaoApartadaKind, telaDaCondicao } from '../utils/condicoesBase';
-import { DEFAULT_PDF_EXPORT_SETTINGS } from '../utils/pdfExport';
 import { DEFAULT_TELA_VISIBILITY_SETTINGS } from '../utils/telaVisibility';
-import { pdfPermissoesService } from '../services/pdfPermissoesService';
+import { useExportacaoPdf } from '../hooks/useExportacaoPdf';
 import { telaVisibilidadeService } from '../services/telaVisibilidadeService';
 import { PdfExportModal } from './PdfExportModal';
 import { EmptySimulationNotice } from './EmptySimulationNotice';
@@ -241,18 +240,14 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
 
   // O que este cargo pode ver no PDF exportado — definido pelo Administrador
   // em "Configurar Exportação de PDF". Busca de novo sempre que o cargo ou a
-  // condição (Banco Direto x Parcelamento Morar) mudar; começa mostrando tudo
-  // até a busca terminar, pra nunca travar a exportação.
-  const [pdfSettings, setPdfSettings] = useState<PdfExportSettings>(DEFAULT_PDF_EXPORT_SETTINGS);
-  useEffect(() => {
-    let cancelado = false;
-    pdfPermissoesService.carregarConfiguracaoParaExportar(
-      cargoUsuario,
-      isParcelamentoMorar ? 'parcelamento-morar' : isComissaoApartada ? 'banco-direto-comissao-apartada' : 'banco-direto'
-    )
-      .then(settings => { if (!cancelado) setPdfSettings(settings); });
-    return () => { cancelado = true; };
-  }, [cargoUsuario, isParcelamentoMorar, isComissaoApartada]);
+  // condição (Banco Direto x Parcelamento Morar). A leitura acontece ao clicar em
+  // exportar; se falhar, a exportação é bloqueada (ver useExportacaoPdf).
+  const { permissoesPdf, abrirExportacao } = useExportacaoPdf({
+    cargo: cargoUsuario,
+    condicao: isParcelamentoMorar ? 'parcelamento-morar' : isComissaoApartada ? 'banco-direto-comissao-apartada' : 'banco-direto',
+    onLiberar: () => setIsAntesExportarOpen(true),
+    onShowToast
+  });
 
   // O que este cargo pode ver NA TELA (independente do PDF) — definido pelo
   // Administrador em "Configurar Visibilidade dos Quadros".
@@ -2497,7 +2492,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setIsAntesExportarOpen(true)}
+              onClick={abrirExportacao}
               className="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed flex-1 shrink-0 bg-morar-50 hover:bg-morar-100 text-morar-700"
               title="Exportar Ficha de Análise em PDF / Imprimir"
             >
@@ -3606,13 +3601,13 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       )}
 
       {/* MODAL DE EXPORTAÇÃO PDF */}
-      {currentProd && currentCond && (
+      {currentProd && currentCond && permissoesPdf && (
         <PdfExportModal
           currentDate={currentDate}
           dataLimiteValidade={currentProd?.dataLimiteValidade}
           isOpen={isPdfModalOpen}
           onClose={fecharPdf}
-          pdfSettings={pdfSettings}
+          pdfSettings={permissoesPdf.pdf}
           product={currentProd}
           condition={currentCond}
           simulationData={simulationDataPdf}

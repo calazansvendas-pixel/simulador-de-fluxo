@@ -2,6 +2,7 @@ import { collection, doc, getDoc, getDocs, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebaseClient';
 import { idSeguro, mensagemDeErro } from '../lib/firestoreUtils';
 import { Cargo, PdfConditionKind, TelaVisibilitySettings, TelaVisibilitySettingsByKind } from '../types';
+import { comLimiteDeTempo, respostaIncerta } from '../utils/leituraDePermissoes';
 import {
   DEFAULT_TELA_VISIBILITY_SETTINGS,
   DEFAULT_TELA_VISIBILITY_SETTINGS_BY_KIND,
@@ -59,13 +60,20 @@ export const telaVisibilidadeService = {
   // Cargos sem superior mapeado (Gerente incluso) seguem o comportamento
   // de sempre — só a própria configuração.
   async carregarConfiguracaoParaTela(cargo: Cargo, condicao: PdfConditionKind): Promise<TelaVisibilitySettings> {
+    return (await this.carregarConfiguracaoOuNull(cargo, condicao)) ?? { ...DEFAULT_TELA_VISIBILITY_SETTINGS };
+  },
+
+  // Igual à anterior, mas devolve `null` quando não foi possível ler. Usada pela exportação do
+  // PDF, que não pode tratar uma falha como "tudo visível".
+  async carregarConfiguracaoOuNull(cargo: Cargo, condicao: PdfConditionKind): Promise<TelaVisibilitySettings | null> {
     const cadeia = cadeiaHierarquicaDeCargos(cargo);
 
     try {
       // Busca a configuração de todos os cargos da cadeia (o próprio + cada superior).
-      const docs = await Promise.all(
+      const docs = await comLimiteDeTempo(Promise.all(
         cadeia.map(c => getDoc(doc(db, 'tela_visibilidade_por_cargo', idSeguro(c, condicao))))
-      );
+      ));
+      if (docs.some(respostaIncerta)) return null;
 
       if (cadeia.length === 1) {
         return docs[0].exists() ? rowParaSettings(docs[0].data() as TelaVisibilityRow) : { ...DEFAULT_TELA_VISIBILITY_SETTINGS };
@@ -80,7 +88,7 @@ export const telaVisibilidadeService = {
 
       return aplicarHerancaHierarquicaDeVisibilidade(configsPorCargo, cadeia);
     } catch {
-      return { ...DEFAULT_TELA_VISIBILITY_SETTINGS };
+      return null;
     }
   },
 
