@@ -22,7 +22,7 @@ import { MonthStepper } from './MonthStepper';
 import { ComissaoParcelasLista, ComissaoTravadas, parcelasComissaoDetalhe, parcelasComissaoIguais } from './ComissaoParcelas';
 import { MiniSwitch } from './MiniSwitch';
 import { AntesDeExportarModal } from './AntesDeExportarModal';
-import { DadosCorretorPdf, aplicarDadosCorretorNoPdf, dadosIniciaisDoPdf } from '../utils/dadosCorretorPdf';
+import { DadosCorretorPdf, VinculoUsuario, aplicarDadosCorretorNoPdf, dadosIniciaisDoPdf } from '../utils/dadosCorretorPdf';
 import { AjusteAtoTravadoModal } from './AjusteAtoTravadoModal';
 import { FichaMorarTopBar } from './FichaMorarTopBar';
 import { FichaMorarActionBar } from './FichaMorarActionBar';
@@ -66,6 +66,8 @@ interface FichaMorarProps {
   // conforme a política que o Administrador definiu em "Configurar
   // Exportação de PDF" (ver pdfPermissoesService.ts).
   cargoUsuario: Cargo;
+  /** Cadastro do usuário logado, para o campo Imobiliária do "Antes de exportar". */
+  vinculoUsuario: VinculoUsuario;
   // Condições comerciais liberadas para o dropdown do usuário logado (ver
   // CONDICOES_APP em config/telasApp.ts) — repassado ao FichaMorarTopBar
   // para filtrar as opções do seletor de condição do cabeçalho, mesma regra
@@ -93,6 +95,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
   onNavigateToImport,
   onShowToast,
   cargoUsuario,
+  vinculoUsuario,
   condicoesLiberadas
 }) => {
   // Produto e Condição atuais com fallback para o primeiro disponível
@@ -3595,7 +3598,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
       {/* JANELA INTERMEDIÁRIA "ANTES DE EXPORTAR" */}
       {isAntesExportarOpen && (
         <AntesDeExportarModal
-          dadosIniciais={dadosIniciaisDoPdf(simulationData)}
+          dadosIniciais={dadosIniciaisDoPdf(simulationData, vinculoUsuario)}
           onCancelar={() => setIsAntesExportarOpen(false)}
           onContinuar={(dados) => { setDadosPdf(dados); setIsAntesExportarOpen(false); setIsPdfModalOpen(true); }}
         />

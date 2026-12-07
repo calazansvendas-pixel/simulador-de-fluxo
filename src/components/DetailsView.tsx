@@ -22,7 +22,7 @@ import { AvisoInformacoesImportantes } from './AvisoInformacoesImportantes';
 import { PmCampoEditavel } from './PmCampoEditavel';
 import { MiniSwitch } from './MiniSwitch';
 import { AntesDeExportarModal } from './AntesDeExportarModal';
-import { DadosCorretorPdf, aplicarDadosCorretorNoPdf, dadosIniciaisDoPdf } from '../utils/dadosCorretorPdf';
+import { DadosCorretorPdf, VinculoUsuario, aplicarDadosCorretorNoPdf, dadosIniciaisDoPdf } from '../utils/dadosCorretorPdf';
 import { AjusteAtoTravadoModal } from './AjusteAtoTravadoModal';
 import { MonthStepper } from './MonthStepper';
 import { ComissaoParcelasLista, ComissaoTravadas, parcelasComissaoDetalhe, parcelasComissaoIguais } from './ComissaoParcelas';
@@ -60,6 +60,8 @@ interface DetailsViewProps {
   // conforme a política que o Administrador definiu em "Configurar
   // Exportação de PDF" (ver pdfPermissoesService.ts).
   cargoUsuario: Cargo;
+  /** Cadastro do usuário logado, para o campo Imobiliária do "Antes de exportar". */
+  vinculoUsuario: VinculoUsuario;
 }
 
 export const DetailsView: React.FC<DetailsViewProps> = ({
@@ -82,7 +84,8 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   onNavigateToImport,
   tabelasCarregadas = true,
   onShowToast,
-  cargoUsuario
+  cargoUsuario,
+  vinculoUsuario
 }) => {
   const currentProd = useMemo(() => {
     if (product) return product;
@@ -3596,7 +3599,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       {/* JANELA INTERMEDIÁRIA "ANTES DE EXPORTAR" */}
       {isAntesExportarOpen && (
         <AntesDeExportarModal
-          dadosIniciais={dadosIniciaisDoPdf(simulationData)}
+          dadosIniciais={dadosIniciaisDoPdf(simulationData, vinculoUsuario)}
           onCancelar={() => setIsAntesExportarOpen(false)}
           onContinuar={(dados) => { setDadosPdf(dados); setIsAntesExportarOpen(false); setIsPdfModalOpen(true); }}
         />
