@@ -41,6 +41,8 @@ interface FichaMorarProps {
   condition: CommercialCondition | null;
   products?: Product[];
   currentDate?: string;
+  /** Muda a cada "Nova Simulação" do cabeçalho: redefine o card Fluxo de Entrada. */
+  reinicioSimulacao: number;
   onSelectProduct?: (product: Product, conditionId: string) => void;
   // targetTab (opcional) é resolvido pelo próprio dropdown de condição do
   // cabeçalho (FichaMorarTopBar) quando a opção escolhida a define
@@ -56,6 +58,8 @@ interface FichaMorarProps {
   onSimulacaoReabertaConsumida?: () => void;
   onUnitSelectChange: (productId: string, unit: SelectedUnit) => void;
   onBackToSimulator: () => void;
+  /** Aviso de dados incompletos: vai à tela inicial sem encerrar o atendimento. */
+  onCompletarDados: () => void;
   onNavigateToImport: (productId: string) => void;
   onShowToast: (message: string) => void;
   // Cargo de quem está logado — decide o que aparece no PDF exportado,
@@ -75,6 +79,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
   condition,
   products = [],
   currentDate,
+  reinicioSimulacao,
   onSelectProduct,
   onSelectCondition,
   simulationData,
@@ -84,6 +89,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
   onSimulacaoReabertaConsumida,
   onUnitSelectChange,
   onBackToSimulator,
+  onCompletarDados,
   onNavigateToImport,
   onShowToast,
   cargoUsuario,
@@ -358,20 +364,15 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
     }
   }, [currentProd?.id, selectedUnits]);
 
-  // Atualização e Reset Automático ao Trocar Torre / Unidade
+  // Trocar de Torre/Unidade (por qualquer caminho) ou iniciar "Nova Simulação" equivale a clicar em "Limpar" no card
+  // Fluxo de Entrada. Roda depois do render para já usar os padrões da nova torre (2ª Fase) e antes da
+  // hidratação de uma simulação salva, que por vir depois prevalece.
+  const chaveResetRef = useRef<string>([reinicioSimulacao, '', ''].join('|'));
   useEffect(() => {
-    setValAtoManual(null);
-    setValAtoITBI(0);
-    setItbiAtoManualFloor(null);
-    setIsManualObra(false);
-    setIsManualPos(false);
-    setItbiTotalManual(null);
-    setItbiObraValorManual(null);
-    setItbiPosValorManual(null);
-    setParcelasITBIManual(null);
-    // Nova torre/unidade herda a quantidade de parcelas padrão da política —
-    // não carrega um ajuste manual feito para a unidade anterior.
-    setComissaoParcelasManual(null); setComissaoTravadas({});
+    const chave = [reinicioSimulacao, selectedTorre, selectedUnidade].join('|');
+    if (chave === chaveResetRef.current) return;
+    chaveResetRef.current = chave;
+    redefinirFluxoEntrada();
     if (!selectedTorre || !selectedUnidade) {
       setFaixasObra([
         { qtd: 12, valor: 0 },
@@ -386,7 +387,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
         { qtd: 0, valor: 0 }
       ]);
     }
-  }, [selectedTorre, selectedUnidade]);
+  }, [reinicioSimulacao, selectedTorre, selectedUnidade]);
 
   // Limpeza completa ao trocar de produto ou condição comercial
   const prevProdCondKeyRef = useRef<string | null>(null);
@@ -656,7 +657,9 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
     itbiNoAtoBaseRef.current = base;
     itbiNoAtoAplicadoRef.current = aplicado;
 
-    setIsFirstHomeLocal(!isFirstHomeLocal);
+    setIsFirstHomeLocal(novoPrimeiroImovel);
+    // Também no estado global, para a escolha sobreviver à troca de condição e ir para a simulação salva.
+    onSimulationDataChange?.({ ...simulationData, isFirstHome: novoPrimeiroImovel });
     resetarAjustesManuais();
     if (aplicado > 0) {
       setValAtoITBI(aplicado);
@@ -697,17 +700,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
   const handleTorreChange = (torre: string) => {
     setSelectedTorre(torre);
     setSelectedUnidade('');
-    setDescontoConstrutoraAtivo(padraoConstrutoraLigado);
-    setCartaNaManga(0);
-    setCartaNaMangaAtiva(false);
-    setIsAtoPremiadoEnabled(padraoAtoLigado);
-    setIsPagamentoAVistaEnabled(false);
-    setDescontoVistaAtivo(false);
-    setIsManualObra(false);
-    setIsManualPos(false);
-    setItbiTotalManual(null);
-    setItbiObraValorManual(null);
-    setItbiPosValorManual(null);
+    redefinirFluxoEntrada();
     if (currentProd) {
       onUnitSelectChange(currentProd.id, { torre, unidade: '' });
     }
@@ -715,17 +708,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
 
   const handleUnidadeChange = (unidade: string) => {
     setSelectedUnidade(unidade);
-    setDescontoConstrutoraAtivo(padraoConstrutoraLigado);
-    setCartaNaManga(0);
-    setCartaNaMangaAtiva(false);
-    setIsAtoPremiadoEnabled(padraoAtoLigado);
-    setIsPagamentoAVistaEnabled(false);
-    setDescontoVistaAtivo(false);
-    setIsManualObra(false);
-    setIsManualPos(false);
-    setItbiTotalManual(null);
-    setItbiObraValorManual(null);
-    setItbiPosValorManual(null);
+    redefinirFluxoEntrada();
     if (currentProd) {
       onUnitSelectChange(currentProd.id, { torre: selectedTorre, unidade });
     }
@@ -750,21 +733,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
   const handleResetFicha = () => {
     setSelectedTorre('');
     setSelectedUnidade('');
-    setValAtoManual(null);
-    setValAtoITBI(0);
-    setItbiAtoManualFloor(null);
-    setIsAtoPremiadoEnabled(padraoAtoLigado);
-    setIsPagamentoAVistaEnabled(false);
-    setDescontoVistaAtivo(false);
-    setIsManualObra(false);
-    setIsManualPos(false);
-    setItbiTotalManual(null);
-    setItbiObraValorManual(null);
-    setItbiPosValorManual(null);
-    setParcelasITBIManual(null);
-    // Nova condição comercial herda a quantidade de parcelas padrão dela
-    // (comissaoApartadaParcelas) — não carrega um ajuste manual da anterior.
-    setComissaoParcelasManual(null); setComissaoTravadas({});
+    redefinirFluxoEntrada();
     setFaixasObra([
       { qtd: 12, valor: 0 },
       { qtd: 12, valor: 0 },
@@ -780,9 +749,6 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
     if (currentProd) {
       onUnitSelectChange(currentProd.id, { torre: '', unidade: '' });
     }
-    setDescontoConstrutoraAtivo(padraoConstrutoraLigado);
-    setCartaNaManga(0);
-    setCartaNaMangaAtiva(false);
     onShowToast('Ficha Morar limpa com sucesso. Selecione a Torre e Unidade para calcular.');
   };
 
@@ -798,7 +764,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
   // (só se corrigia num segundo clique em "Limpar", quando os states já
   // tinham se atualizado). Deixar o efeito automático fazer o recálculo evita
   // esse descompasso, pois ele já roda com os valores frescos.
-  const limparFluxoPagamento = () => {
+  const redefinirFluxoEntrada = () => {
     setValAtoManual(null);
     setValAtoITBI(0);
     setItbiAtoManualFloor(null);
@@ -819,7 +785,11 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
     // Volta a Qtd. Parcelas da Comissão Apartada para a sugestão padrão da
     // política (comissaoApartadaParcelas) em vez de manter um ajuste manual.
     setComissaoParcelasManual(null); setComissaoTravadas({});
+  };
 
+  // Botão "Limpar" do card Fluxo de Entrada.
+  const limparFluxoPagamento = () => {
+    redefinirFluxoEntrada();
     if (onShowToast) {
       onShowToast('Fluxo de pagamento redefinido: Ato (Imóvel), ITBI no Ato, prazo do ITBI e Ato Premiado restaurados.');
     }
@@ -2512,7 +2482,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
   if (!isSimulationComplete) {
     return (
       <EmptySimulationNotice
-        onNavigateToSimulator={onBackToSimulator}
+        onNavigateToSimulator={onCompletarDados}
         missingItems={{
           income: !isIncomeValid,
           financing: !isFinancingValid,

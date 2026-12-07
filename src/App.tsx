@@ -355,7 +355,11 @@ export default function App({ perfil, onSair }: AppProps) {
     }, 3500);
   };
 
+  // Avisa a ficha aberta para redefinir o card Fluxo de Entrada, mesmo sem torre/unidade selecionada.
+  const [reinicioSimulacao, setReinicioSimulacao] = useState<number>(0);
+
   const handleResetAll = () => {
+    setReinicioSimulacao(n => n + 1);
     // Redefinição completa do Formulário de Simulação, condições e seletores de Torre e Unidade
     setSimulationData({
       agency: agenciaPadrao,
@@ -386,6 +390,13 @@ export default function App({ perfil, onSair }: AppProps) {
 
   const handleSelectCondition = (productId: string, conditionId: string) => {
     setSelectedConditions(prev => ({ ...prev, [productId]: conditionId }));
+  };
+
+  // Botão "Voltar" das fichas: encerra o atendimento e devolve os dois controles de perfil da aprovação ao
+  // padrão, para o próximo cliente. Avançar respeita o que for marcado na tela inicial.
+  const handleVoltarAoSimulador = () => {
+    setSimulationData(prev => ({ ...prev, finPercent: 0.8, isFirstHome: true }));
+    setActiveTab('simulator');
   };
 
   // `targetTab` vem de SimulatorView já resolvido (ver CONDICOES_APP em
@@ -464,8 +475,12 @@ export default function App({ perfil, onSair }: AppProps) {
       const ehAutor = sim.criado_por === perfil.id;
       const salvoTel = (sd.agencyPhone || '').trim();
       const salvoEmail = (sd.corretorEmail || '').trim();
+      // "1º imóvel" salvo: o que estava na ficha (snapshot) prevalece, pois registros antigos podiam ter sido
+      // alternados só pelo botão "Com/Sem Desc." do ITBI, sem atualizar simulation_data.
+      const comDesconto = snap?.itbi?.is_itbi_com_desconto;
       setSimulationData({
         ...sd,
+        isFirstHome: typeof comDesconto === 'boolean' ? comDesconto : sd.isFirstHome,
         agencyPhone: salvoTel || (ehAutor ? (perfil.telefone || '') : ''),
         corretorEmail: salvoEmail || (ehAutor ? (perfil.email || '') : '')
       });
@@ -771,6 +786,7 @@ export default function App({ perfil, onSair }: AppProps) {
           <Suspense fallback={<ViewLoadingFallback />}>
           {activeTab === 'details' && (
             <DetailsView
+              reinicioSimulacao={reinicioSimulacao}
               product={activeAnalysisProduct}
               condition={activeAnalysisCondition}
               products={produtosLiberados}
@@ -789,7 +805,8 @@ export default function App({ perfil, onSair }: AppProps) {
               simulacaoReaberta={simulacaoReaberta}
               onSimulacaoReabertaConsumida={() => setSimulacaoReaberta(null)}
               onUnitSelectChange={handleUnitSelectChange}
-              onBackToSimulator={() => setActiveTab('simulator')}
+              onBackToSimulator={handleVoltarAoSimulador}
+              onCompletarDados={() => setActiveTab('simulator')}
               onNavigateToImport={(prodId) => {
                 setActiveImportProductId(prodId);
                 setActiveTab('import-table');
@@ -803,6 +820,7 @@ export default function App({ perfil, onSair }: AppProps) {
 
           {activeTab === 'ficha-morar' && (
             <FichaMorar
+              reinicioSimulacao={reinicioSimulacao}
               product={activeAnalysisProduct}
               condition={activeAnalysisCondition}
               products={produtosLiberados}
@@ -819,7 +837,8 @@ export default function App({ perfil, onSair }: AppProps) {
               simulacaoReaberta={simulacaoReaberta}
               onSimulacaoReabertaConsumida={() => setSimulacaoReaberta(null)}
               onUnitSelectChange={handleUnitSelectChange}
-              onBackToSimulator={() => setActiveTab('simulator')}
+              onBackToSimulator={handleVoltarAoSimulador}
+              onCompletarDados={() => setActiveTab('simulator')}
               onNavigateToImport={(prodId) => {
                 setActiveImportProductId(prodId);
                 setActiveTab('import-table');
