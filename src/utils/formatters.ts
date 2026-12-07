@@ -245,7 +245,7 @@ export function getTodayLocalISO(d: Date = new Date()): string {
 
 /** Soma meses a uma data YYYY-MM-DD (ou a hoje) sem shift de fuso; o dia é limitado ao último dia do mês de destino. */
 export function addMonthsLocalISO(iso: string | undefined, meses: number): string {
-  const m = /^(d{4})-(d{2})-(d{2})/.exec(iso || '');
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
   const base = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
   const dia = base.getDate();
   const alvo = new Date(base.getFullYear(), base.getMonth() + meses, 1);
