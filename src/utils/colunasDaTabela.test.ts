@@ -85,9 +85,9 @@ describe('preço obrigatório', () => {
     expect(muitas.includes('A-108 e mais 3')).toBe(true);
   });
   it('a tela de importação bloqueia antes de montar a prévia', () => {
-    const tela = readFileSync('src/components/ImportTableView.tsx', 'utf8');
-    const bloqueio = tela.indexOf('if (aviso) {');
-    expect(bloqueio > 0 && bloqueio < tela.indexOf('headers: mappedHeaders')).toBe(true);
+    const envio = readFileSync('src/utils/envioDaPlanilha.ts', 'utf8');
+    const bloqueio = envio.indexOf('if (aviso) return');
+    expect(bloqueio > 0 && bloqueio < envio.indexOf('return { previa:')).toBe(true);
   });
 });
 

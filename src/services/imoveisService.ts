@@ -5,11 +5,13 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   limit,
   query,
   setDoc,
   updateDoc,
   where,
+  writeBatch,
   type DocumentData
 } from 'firebase/firestore';
 import { auth, db } from '../lib/firebaseClient';
@@ -17,6 +19,7 @@ import { commitEmLotes, desempacotarJson, empacotarJson, idSeguro, mensagemDeErr
 import { INITIAL_PRODUCTS } from '../data/initialProducts';
 import { parseM2Number, parseCurrency, formatArea } from '../utils/formatters';
 import { unidadesLidas } from '../utils/unidadesDoBanco';
+import { substituirTabela, type Documento } from '../utils/substituicaoDeTabela';
 
 /*
  * ESTRUTURA DO FIRESTORE — EMPREENDIMENTOS, UNIDADES E SIMULAÇÕES
@@ -51,6 +54,45 @@ function comId(snap: { id: string; data: () => DocumentData }): any {
 
 function idDaUnidade(u: { empreendimento_id: string; torre: string; unidade: string }): string {
   return idSeguro(u.empreendimento_id, u.torre, u.unidade);
+}
+
+interface DadosDoEmpreendimento {
+  id: string;
+  nome: string;
+  delivery_date_phase1?: string;
+  delivery_date_phase2?: string;
+  conditions?: unknown;
+  is_featured?: boolean;
+  // '' apaga a data limite; ausente mantém o que está no banco.
+  data_limite_validade?: string;
+  tabela_valid_from?: string;
+  tabela_valid_to?: string;
+  tabela_file_name?: string;
+  tabela_total_unidades?: number;
+  tabela_ativa?: boolean;
+  data_importacao_tabela?: string;
+  atualizado_em?: string;
+}
+
+// Campos gravados no documento do empreendimento (usado também no lote da substituição de tabela).
+function payloadDoEmpreendimento(emp: DadosDoEmpreendimento): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    nome: emp.nome,
+    delivery_date_phase1: emp.delivery_date_phase1 || null,
+    delivery_date_phase2: emp.delivery_date_phase2 || null
+  };
+  if (emp.conditions !== undefined) payload.conditions_json = empacotarJson(emp.conditions);
+  if (emp.is_featured !== undefined) payload.is_featured = emp.is_featured;
+  if (emp.data_limite_validade !== undefined) payload.data_limite_validade = emp.data_limite_validade || null;
+  // valid_from/valid_to espelham tabela_valid_from/to (o App lê os tabela_*).
+  if (emp.tabela_valid_from !== undefined) { payload.tabela_valid_from = emp.tabela_valid_from; payload.valid_from = emp.tabela_valid_from; payload.vigencia_inicio = emp.tabela_valid_from; }
+  if (emp.tabela_valid_to !== undefined) { payload.tabela_valid_to = emp.tabela_valid_to; payload.valid_to = emp.tabela_valid_to; payload.vigencia_fim = emp.tabela_valid_to; }
+  if (emp.tabela_file_name !== undefined) payload.tabela_file_name = emp.tabela_file_name;
+  if (emp.tabela_total_unidades !== undefined) { payload.tabela_total_unidades = emp.tabela_total_unidades; payload.unidades_count = emp.tabela_total_unidades; }
+  if (emp.atualizado_em !== undefined) payload.atualizado_em = emp.atualizado_em;
+  if (emp.tabela_ativa !== undefined) payload.tabela_ativa = emp.tabela_ativa;
+  if (emp.data_importacao_tabela !== undefined) payload.data_importacao_tabela = emp.data_importacao_tabela;
+  return payload;
 }
 
 export const imoveisService = {
@@ -134,45 +176,12 @@ export const imoveisService = {
   // a vigência da tabela de vendas atual (tabela_valid_from/to/file_name) — para que essas
   // informações fiquem compartilhadas entre todos os usuários, em vez de cada um ficar com
   // seu próprio valor local.
-  async sincronizarEmpreendimento(emp: {
-    id: string;
-    nome: string;
-    delivery_date_phase1?: string;
-    delivery_date_phase2?: string;
-    conditions?: unknown;
-    is_featured?: boolean;
-    // '' apaga a data limite; ausente mantém o que está no banco.
-    data_limite_validade?: string;
-    tabela_valid_from?: string;
-    tabela_valid_to?: string;
-    tabela_file_name?: string;
-    tabela_total_unidades?: number;
-    tabela_ativa?: boolean;
-    data_importacao_tabela?: string;
-    atualizado_em?: string;
-  }): Promise<{ success: boolean; error?: string }> {
+  async sincronizarEmpreendimento(emp: DadosDoEmpreendimento): Promise<{ success: boolean; error?: string }> {
     try {
       if (!UUID_REGEX.test(emp.id)) return { success: false, error: 'id não é um UUID válido' };
 
-      const payload: Record<string, unknown> = {
-        nome: emp.nome,
-        delivery_date_phase1: emp.delivery_date_phase1 || null,
-        delivery_date_phase2: emp.delivery_date_phase2 || null
-      };
-      if (emp.conditions !== undefined) payload.conditions_json = empacotarJson(emp.conditions);
-      if (emp.is_featured !== undefined) payload.is_featured = emp.is_featured;
-      if (emp.data_limite_validade !== undefined) payload.data_limite_validade = emp.data_limite_validade || null;
-      // valid_from/valid_to espelham tabela_valid_from/to (o App lê os tabela_*).
-      if (emp.tabela_valid_from !== undefined) { payload.tabela_valid_from = emp.tabela_valid_from; payload.valid_from = emp.tabela_valid_from; payload.vigencia_inicio = emp.tabela_valid_from; }
-      if (emp.tabela_valid_to !== undefined) { payload.tabela_valid_to = emp.tabela_valid_to; payload.valid_to = emp.tabela_valid_to; payload.vigencia_fim = emp.tabela_valid_to; }
-      if (emp.tabela_file_name !== undefined) payload.tabela_file_name = emp.tabela_file_name;
-      if (emp.tabela_total_unidades !== undefined) { payload.tabela_total_unidades = emp.tabela_total_unidades; payload.unidades_count = emp.tabela_total_unidades; }
-      if (emp.atualizado_em !== undefined) payload.atualizado_em = emp.atualizado_em;
-      if (emp.tabela_ativa !== undefined) payload.tabela_ativa = emp.tabela_ativa;
-      if (emp.data_importacao_tabela !== undefined) payload.data_importacao_tabela = emp.data_importacao_tabela;
-
       // merge: true = comportamento de upsert (campos não enviados ficam como estão).
-      await setDoc(doc(db, 'empreendimentos', emp.id), payload, { merge: true });
+      await setDoc(doc(db, 'empreendimentos', emp.id), payloadDoEmpreendimento(emp), { merge: true });
       return { success: true };
     } catch (e: any) {
       console.warn('Aviso ao sincronizar empreendimento no Firestore:', e);
@@ -205,14 +214,10 @@ export const imoveisService = {
     }
   },
 
-  // Substitui por completo a tabela de vendas de um empreendimento (usado pela importação):
-  //  a) grava em lote (WriteBatch) todas as unidades novas, sobrescrevendo as de mesmo id;
-  //  b) exclui em lote as unidades antigas que não existem na nova tabela;
-  //  c) atualiza o documento do empreendimento (vigência, nº de unidades, tabela ativa).
-  // As unidades novas são gravadas ANTES de apagar as antigas: se a conexão cair no meio, o
-  // empreendimento fica com a tabela antiga + parte da nova, nunca com zero unidades. Ao final,
-  // as unidades do empreendimento são exatamente as da nova tabela (as antigas de mesma
-  // torre/unidade são sobrescritas, as demais excluídas).
+  // Substitui por completo a tabela de vendas de um empreendimento (usado pela importação).
+  // A ordem está em utils/substituicaoDeTabela.ts: lê as unidades atuais no servidor, arquiva a
+  // tabela anterior (sem arquivar, nada é gravado) e grava unidades novas, exclusões e o documento
+  // do empreendimento num único lote atômico quando cabem em 500 operações.
   async substituirTabelaEmpreendimento(
     emp: {
       id: string;
@@ -230,69 +235,52 @@ export const imoveisService = {
       if (!UUID_REGEX.test(emp.id)) return { success: false, error: 'id do empreendimento não é um UUID válido' };
       if (!unidades || unidades.length === 0) return { success: false, error: 'a nova tabela não tem unidades' };
 
-      // Executa uma etapa registrando início, fim e, em caso de falha, o erro exato (código do
-      // Firestore, ex.: permission-denied) com o nome da etapa — aparece no console (F12).
-      const etapa = async <T,>(nome: string, fn: () => Promise<T>): Promise<T> => {
-        console.log(`[substituirTabela] ${nome}...`);
-        try {
-          const r = await fn();
-          console.log(`[substituirTabela] ${nome}: OK`);
-          return r;
-        } catch (err: any) {
-          console.error(`[substituirTabela] FALHOU na etapa "${nome}":`, { codigo: err?.code, mensagem: err?.message, empreendimento: emp.id, erro: err });
-          throw Object.assign(new Error(`${nome}: ${mensagemDeErro(err, err?.message || 'erro desconhecido')}`), { cause: err });
+      const consulta = query(collection(db, 'unidades'), where('empreendimento_id', '==', emp.id));
+      const agora = new Date().toISOString();
+
+      const { removidas } = await substituirTabela({
+        lerAtuais: async () => {
+          const snap = await getDocsFromServer(consulta);
+          return snap.docs.map(d => ({ id: d.id, dados: d.data() as Documento }));
+        },
+        arquivar: tabelaAnterior?.tableInfo.rows?.length
+          ? async () => {
+              const r = await this.arquivarTabelaAtual(emp.id, tabelaAnterior.nome, tabelaAnterior.tableInfo);
+              if (!r.success) throw new Error(r.error || 'falha ao arquivar');
+            }
+          : undefined,
+        // Sem merge: a unidade antiga é substituída inteira.
+        novas: unidades.map(u => ({ id: idDaUnidade({ ...u, empreendimento_id: emp.id }), dados: { ...u, empreendimento_id: emp.id } })),
+        empreendimento: {
+          id: emp.id,
+          dados: payloadDoEmpreendimento({
+            ...emp,
+            tabela_total_unidades: unidades.length,
+            tabela_ativa: true,
+            data_importacao_tabela: agora,
+            atualizado_em: agora
+          })
+        },
+        gravarLote: async (operacoes) => {
+          const lote = writeBatch(db);
+          for (const op of operacoes) {
+            const ref = doc(db, op.colecao, op.id);
+            if (!op.dados) lote.delete(ref);
+            else if (op.mesclar) lote.set(ref, op.dados, { merge: true });
+            else lote.set(ref, op.dados);
+          }
+          await lote.commit();
         }
-      };
-
-      // 1) Arquivamento da tabela anterior (não bloqueia a importação se falhar).
-      if (tabelaAnterior && tabelaAnterior.tableInfo.rows && tabelaAnterior.tableInfo.rows.length > 0) {
-        try {
-          await etapa('arquivar tabela anterior', async () => {
-            const r = await this.arquivarTabelaAtual(emp.id, tabelaAnterior.nome, tabelaAnterior.tableInfo);
-            if (!r.success) throw new Error(r.error || 'falha ao arquivar');
-          });
-        } catch (e) {
-          console.warn('[substituirTabela] seguindo sem arquivar a tabela anterior.');
-        }
-      } else {
-        console.log('[substituirTabela] sem tabela anterior com unidades — nada a arquivar (tabelas_arquivadas só recebe documentos quando há tabela vigente sendo substituída).');
-      }
-
-      // 2) Unidades antigas que sumiram da nova planilha.
-      const idsNovos = new Set(unidades.map(u => idDaUnidade({ ...u, empreendimento_id: emp.id })));
-      const existentes = await etapa('ler unidades existentes', () => getDocs(query(collection(db, 'unidades'), where('empreendimento_id', '==', emp.id))));
-      const obsoletas = existentes.docs.filter(d => !idsNovos.has(d.id));
-
-      // 3) Grava as novas (set sem merge: a unidade antiga é substituída inteira).
-      await etapa(`gravar ${unidades.length} unidades novas (lotes de 250)`, () => commitEmLotes(unidades, (batch, u) => {
-        batch.set(doc(db, 'unidades', idDaUnidade({ ...u, empreendimento_id: emp.id })), { ...u, empreendimento_id: emp.id });
-      }));
-
-      // 4) Exclui as obsoletas.
-      await etapa(`excluir ${obsoletas.length} unidades antigas (lotes de 250)`, () => commitEmLotes(obsoletas, (batch, d) => batch.delete(d.ref)));
-
-      // 5) Atualiza o documento do empreendimento.
-      const meta = await etapa('atualizar empreendimento', async () => {
-        const r = await this.sincronizarEmpreendimento({
-          ...emp,
-          tabela_total_unidades: unidades.length,
-          tabela_ativa: true,
-          data_importacao_tabela: new Date().toISOString(),
-          atualizado_em: new Date().toISOString()
-        });
-        if (!r.success) throw new Error(r.error || 'falha ao atualizar o empreendimento');
-        return r;
       });
-      if (!meta.success) return { success: false, error: meta.error };
 
       let data: any[] = unidades;
       try {
-        const fresh = await getDocs(query(collection(db, 'unidades'), where('empreendimento_id', '==', emp.id)));
+        const fresh = await getDocs(consulta);
         data = fresh.docs.map(comId);
       } catch (fetchErr) {
         console.warn('Aviso ao recarregar unidades após substituir a tabela:', fetchErr);
       }
-      return { success: true, data, removidas: existentes.size };
+      return { success: true, data, removidas };
     } catch (e: any) {
       console.error('Erro ao substituir a tabela no Firestore:', e);
       return { success: false, error: e?.message || mensagemDeErro(e, 'Erro ao substituir a tabela no banco') };
@@ -515,8 +503,7 @@ export const imoveisService = {
   // Guarda a tabela de vendas atualmente vigente de um empreendimento em
   // `tabelas_arquivadas`, antes que ela seja sobrescrita por uma nova importação
   // (ImportTableView.handleSaveTable chama isto logo antes de gravar a tabela nova).
-  // Falha em arquivar não deve travar a importação da tabela nova — por isso não
-  // lança, apenas devolve { success: false } para o chamador decidir se avisa o usuário.
+  // Não lança: devolve { success: false }, e a substituição é abortada antes de gravar.
   async arquivarTabelaAtual(
     empId: string,
     nomeEmpreendimento: string,
