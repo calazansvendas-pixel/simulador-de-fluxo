@@ -713,19 +713,16 @@ export default function App({ perfil, onSair }: AppProps) {
       return;
     }
 
-    // Exclui no Firestore primeiro — sem isso, o registro continuaria no banco e
-    // poderia "voltar" na próxima sincronização de outro navegador/usuário.
-    try {
-      const result = await imoveisService.excluirEmpreendimento(productId);
-      if (!result.success) {
-        console.warn('Aviso ao excluir empreendimento no Firestore:', result.error);
-      }
-    } catch (e) {
-      console.warn('Aviso ao excluir empreendimento no Firestore:', e);
+    // Só sai da tela depois que o banco confirmar a exclusão.
+    const resultado = await imoveisService.excluirEmpreendimento(productId);
+    if (!resultado.success) {
+      showToast(`Não foi possível excluir o empreendimento: ${resultado.error}`);
+      window.dispatchEvent(new CustomEvent('tabela_atualizada')); // mostra o que de fato ficou no banco
+      return;
     }
 
-    const remaining = products.filter(p => p.id !== productId);
-    setProducts(remaining);
+    const remaining = productsRef.current.filter(p => p.id !== productId);
+    setProducts(prev => prev.filter(p => p.id !== productId));
     setActivePolicyProductId(remaining[0].id);
     setActiveImportProductId(remaining[0].id);
     showToast("Empreendimento removido com sucesso!");
@@ -750,11 +747,11 @@ export default function App({ perfil, onSair }: AppProps) {
       return;
     }
 
-    // Exclui unidades no Firestore em segundo plano
-    try {
-      await imoveisService.limparUnidadesEmpreendimento(productId);
-    } catch (e) {
-      console.warn('Aviso ao excluir unidades no Firestore:', e);
+    const resultado = await imoveisService.limparUnidadesEmpreendimento(productId);
+    if (!resultado.success) {
+      showToast(`Não foi possível excluir a tabela de ${prod.name}: ${resultado.error}`);
+      window.dispatchEvent(new CustomEvent('tabela_atualizada'));
+      return;
     }
 
     setProducts(prev => prev.map(p => {

@@ -17,9 +17,13 @@ export const respostaIncerta = (snap: DocumentoDePermissao): boolean => !snap.ex
 // Na exportação do PDF nada do cache vale, nem restrição existente: ela pode estar desatualizada.
 export const veioDoCache = (snap: DocumentoDePermissao): boolean => !!snap.metadata?.fromCache;
 
-export function comLimiteDeTempo<T>(promessa: Promise<T>, ms: number = TEMPO_LIMITE_PERMISSOES_MS): Promise<T> {
+export function comLimiteDeTempo<T>(
+  promessa: Promise<T>,
+  ms: number = TEMPO_LIMITE_PERMISSOES_MS,
+  mensagem: string = 'Tempo esgotado ao ler as permissões.'
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const id = setTimeout(() => reject(new Error('Tempo esgotado ao ler as permissões.')), ms);
+    const id = setTimeout(() => reject(new Error(mensagem)), ms);
     promessa.then(
       valor => { clearTimeout(id); resolve(valor); },
       erro => { clearTimeout(id); reject(erro); }

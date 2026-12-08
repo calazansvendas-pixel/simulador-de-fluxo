@@ -1,5 +1,6 @@
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut
@@ -11,6 +12,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  getDocsFromServer,
   query,
   setDoc,
   where,
@@ -18,10 +20,13 @@ import {
   type WriteBatch
 } from 'firebase/firestore';
 import { auth, db } from '../lib/firebaseClient';
-import { commitEmLotes, mensagemDeErro } from '../lib/firestoreUtils';
+import { mensagemDeErro } from '../lib/firestoreUtils';
 import { Cargo, PerfilUsuario, StatusConta } from '../types';
 import { comLimiteDeTempo } from '../utils/leituraDePermissoes';
 import { resolverEmpreendimentosLiberados } from '../utils/empreendimentosLiberados';
+import { consultarLista, ResultadoDaLista } from '../utils/consultaDeLista';
+import { confirmarNoBanco, gravarEmLotesComFalhas } from '../utils/gravacaoEmLote';
+import { cadastrarSemPerfilOrfao } from '../utils/cadastroSeguro';
 
 /*
  * ESTRUTURA DO FIRESTORE — ACESSO & PERMISSÕES
@@ -226,9 +231,7 @@ export const authService = {
   // própria pessoa criar o PRÓPRIO perfil, e sempre como pendente (impede
   // alguém de se autoaprovar mandando status=ativo).
   async cadastrar(dados: DadosCadastro): Promise<{ success: boolean; error?: string }> {
-    const executar = async (): Promise<{ success: boolean; error?: string }> => {
-      const credencial = await createUserWithEmailAndPassword(auth, dados.email, dados.senha);
-      const uid = credencial.user.uid;
+    const gravarPerfil = async (uid: string) => {
       const batch = writeBatch(db);
       batch.set(doc(db, 'perfis', uid), {
         email: dados.email,
@@ -259,6 +262,18 @@ export const authService = {
         empreendimentos_liberados: null
       });
       await batch.commit();
+    };
+
+    const executar = async (): Promise<{ success: boolean; error?: string }> => {
+      await cadastrarSemPerfilOrfao({
+        criarConta: async () => (await createUserWithEmailAndPassword(auth, dados.email, dados.senha)).user.uid,
+        entrarNaConta: async () => (await signInWithEmailAndPassword(auth, dados.email, dados.senha)).user.uid,
+        perfilExiste: async uid => (await getDocFromServer(doc(db, 'perfis', uid))).exists(),
+        gravarPerfil,
+        removerConta: async () => { if (auth.currentUser) await deleteUser(auth.currentUser); },
+        sair: () => signOut(auth),
+        descreverErro: e => mensagemDeErro(e, 'erro ao gravar no banco')
+      });
       return { success: true };
     };
 
@@ -309,28 +324,25 @@ export const authService = {
 
   // --- Painel do Administrador ---------------------------------------------
 
-  async listarPendentes(): Promise<PerfilUsuario[]> {
-    try {
-      const snap = await getDocs(query(collection(db, 'perfis'), where('status', '==', 'pendente')));
+  // As duas listagens leem do servidor: `error` preenchido = não deu para consultar (não é lista vazia).
+  async listarPendentes(): Promise<ResultadoDaLista<PerfilUsuario>> {
+    return consultarLista(async () => {
+      const snap = await getDocsFromServer(query(collection(db, 'perfis'), where('status', '==', 'pendente')));
       return snap.docs
         .map(docParaRow)
         .sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''))
         .map(rowParaPerfil);
-    } catch {
-      return [];
-    }
+    }, e => mensagemDeErro(e, 'Erro de conexão'));
   },
 
-  async listarAtivosEPausados(): Promise<PerfilUsuario[]> {
-    try {
-      const snap = await getDocs(query(collection(db, 'perfis'), where('status', 'in', ['ativo', 'pausado'])));
+  async listarAtivosEPausados(): Promise<ResultadoDaLista<PerfilUsuario>> {
+    return consultarLista(async () => {
+      const snap = await getDocsFromServer(query(collection(db, 'perfis'), where('status', 'in', ['ativo', 'pausado'])));
       return snap.docs
         .map(docParaRow)
         .sort((a, b) => (a.nome_completo || '').localeCompare(b.nome_completo || ''))
         .map(rowParaPerfil);
-    } catch {
-      return [];
-    }
+    }, e => mensagemDeErro(e, 'Erro de conexão'));
   },
 
   // Aprova um cadastro pendente, já definindo cargo/superior/telas confirmados
@@ -428,18 +440,18 @@ export const authService = {
   // juntas, mesmo quando não há NENHUMA conta com o cargo hoje (afetados = 0).
   async aplicarPermissoesPorCargo(cargo: Cargo, ajustes: {
     telasLiberadas: string[]; condicoesLiberadas: string[]; verPropostasEquipe: boolean; camposEditaveisEquipe: string[];
-  }): Promise<{ success: boolean; error?: string; afetados?: number }> {
+  }): Promise<{ success: boolean; error?: string; afetados?: number; naoSincronizados?: string[] }> {
     try {
       // Trava de segurança: o Administrador nunca perde o acesso ao Painel do Administrador,
       // mesmo que desmarque tudo — a chave 'admin-panel' é sempre mantida para o cargo.
       if (cargo === 'Administrador' && !ajustes.telasLiberadas.includes('admin-panel')) {
         ajustes = { ...ajustes, telasLiberadas: [...ajustes.telasLiberadas, 'admin-panel'] };
       }
-      const snapTodos = await getDocs(query(
+      const snapTodos = await confirmarNoBanco(getDocsFromServer(query(
         collection(db, 'perfis'),
         where('cargo', '==', cargo),
         where('status', 'in', ['ativo', 'pausado'])
-      ));
+      )));
       // As regras do Firestore só deixam alterar o perfil do proprietário do app ao próprio
       // proprietário; sem este filtro, um Administrador comum faria o lote inteiro falhar.
       const meuUid = auth.currentUser?.uid;
@@ -453,16 +465,22 @@ export const authService = {
         campos_editaveis_equipe: ajustes.camposEditaveisEquipe,
         atualizado_em: new Date().toISOString()
       });
-      await batch.commit();
-      await commitEmLotes(snap.docs, (lote, d) => {
-        lote.update(d.ref, {
+      await confirmarNoBanco(batch.commit());
+      const falhas = await gravarEmLotesComFalhas(snap.docs, 250, docs => {
+        const lote = writeBatch(db);
+        docs.forEach(d => lote.update(d.ref, {
           telas_liberadas: ajustes.telasLiberadas,
           condicoes_liberadas: ajustes.condicoesLiberadas,
           ver_propostas_equipe: ajustes.verPropostasEquipe,
           campos_editaveis_equipe: ajustes.camposEditaveisEquipe
-        });
+        }));
+        return lote.commit();
       });
-      return { success: true, afetados: snap.docs.length };
+      return {
+        success: true,
+        afetados: snap.docs.length - falhas.length,
+        naoSincronizados: falhas.map(d => String(d.data().nome_completo || d.data().email || d.id))
+      };
     } catch (e: any) {
       return { success: false, error: mensagemDeErro(e, 'Erro ao aplicar as permissões do cargo.'), afetados: 0 };
     }
@@ -477,10 +495,10 @@ export const authService = {
   async listarEquipeParaEdicao(usuarioId: string): Promise<{ dados: MembroEquipeEditavel[]; error?: string }> {
     try {
       if (usuarioId !== auth.currentUser?.uid) return { dados: [], error: 'Só é possível consultar a própria equipe.' };
-      const meu = await getDoc(doc(db, 'perfis', usuarioId));
+      const meu = await confirmarNoBanco(getDocFromServer(doc(db, 'perfis', usuarioId)));
       if (!meu.exists() || !((meu.data().campos_editaveis_equipe || []).length > 0)) return { dados: [] };
 
-      const snap = await getDocs(query(collection(db, 'perfis'), where('ancestrais', 'array-contains', usuarioId)));
+      const snap = await confirmarNoBanco(getDocsFromServer(query(collection(db, 'perfis'), where('ancestrais', 'array-contains', usuarioId))));
       return {
         dados: snap.docs.map(d => {
           const row = docParaRow(d);
