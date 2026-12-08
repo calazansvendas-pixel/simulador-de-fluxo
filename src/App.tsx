@@ -3,6 +3,7 @@ import { X, ListChecks } from 'lucide-react';
 import { ActiveTab, CommercialCondition, PerfilUsuario, Product, SelectedUnit, SimulacaoReaberta, SimulationData, TableInfo } from './types';
 import type { SavedSimulationRecord } from './components/SavedSimulationsView';
 import { INITIAL_PRODUCTS } from './data/initialProducts';
+import { tabelaSemUnidades } from './utils/unidadesDoBanco';
 import { ensureProductConditions, getConditionKind, ConditionKind } from './utils/calculations';
 import { getTodayLocalISO, addMonthsLocalISO } from './utils/formatters';
 import { hojeEmSaoPaulo } from './utils/validadeSimulacao';
@@ -164,6 +165,10 @@ export default function App({ perfil, onSair }: AppProps) {
                   rows: rows,
                   active: true
                 };
+              } else if (!(dbEmp.id === AMORAS_ID && migratedAmorasRef.current && !localStorage.getItem(AMORAS_MIGRATION_FLAG))) {
+                // O banco confirmou que não há unidades: nada de tabela de exemplo nem de cópia local antiga.
+                // (Exceção: a migração do Amoras ainda precisa das linhas locais para enviar ao banco.)
+                currentTableInfo = tabelaSemUnidades();
               }
             } catch (e) {
               console.warn(`Aviso ao buscar unidades para ${dbEmp.nome}:`, e);
