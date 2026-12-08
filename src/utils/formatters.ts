@@ -283,6 +283,12 @@ export function isTabelaVencida(validTo: string | undefined, currentDate: string
   return validTo < currentDate;
 }
 
+// Vigência que ainda não começou: a tabela só vale a partir do próprio dia inicial (validFrom).
+export function isTabelaFutura(validFrom: string | undefined, currentDate: string | undefined): boolean {
+  if (!validFrom || !currentDate) return false;
+  return validFrom > currentDate;
+}
+
 // --- Datas de parcelamento no formato "dezembro, 2026" ---------------------------------
 const MESES_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 

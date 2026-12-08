@@ -11,8 +11,9 @@ import {
   PieChart
 } from 'lucide-react';
 import { ActiveTab, Cargo, CommercialCondition, NegociacaoSnapshot, PdfConditionKind, Product, SelectedUnit, SimulacaoReaberta, SimulationData, TelaVisibilitySettings } from '../types';
-import { formatCurrency, formatArea, parseCurrency, formatDeliveryText, isTabelaVencida, formatDateBr, formatDateMonthYear, formatMesAno, indiceMesDeDataIso, indiceMesDeTexto, getTodayLocalISO } from '../utils/formatters';
-import { ensureProductConditions, calculateMorarFlowEngine, resolverDescontoEComissaoApartada, resolverTetoAtoComDesconto, resolveConditionForTorre, resolveConditionForUnit, isApenasFaseObra, resolverDescontoConstrutora, resolverCartaNaMangaMaximo, isCartaNaMangaHabilitada, getConditionKind } from '../utils/calculations';
+import { formatCurrency, formatArea, parseCurrency, formatDeliveryText, isTabelaVencida, isTabelaFutura, formatDateBr, formatDateMonthYear, formatMesAno, indiceMesDeDataIso, indiceMesDeTexto, getTodayLocalISO } from '../utils/formatters';
+import { isentoNoSegundoImovel } from '../utils/colunasDaTabela';
+import { ensureProductConditions, itbiNegociado, calculateMorarFlowEngine, resolverDescontoEComissaoApartada, resolverTetoAtoComDesconto, resolveConditionForTorre, resolveConditionForUnit, isApenasFaseObra, resolverDescontoConstrutora, resolverCartaNaMangaMaximo, isCartaNaMangaHabilitada, getConditionKind } from '../utils/calculations';
 import { DEFAULT_TELA_VISIBILITY_SETTINGS } from '../utils/telaVisibility';
 import { useExportacaoPdf } from '../hooks/useExportacaoPdf';
 import { telaVisibilidadeService } from '../services/telaVisibilidadeService';
@@ -108,6 +109,8 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
   // do cabeçalho) = trata como se não houvesse unidades nenhuma, bloqueando a
   // simulação com preços desatualizados até uma tabela nova ser importada.
   const tabelaVencida = isTabelaVencida(currentProd?.tableInfo?.validTo, currentDate);
+  const tabelaFutura = isTabelaFutura(currentProd?.tableInfo?.validFrom, currentDate);
+  const tabelaForaDaVigencia = tabelaVencida || tabelaFutura;
 
   const [selectedTorre, setSelectedTorre] = useState<string>('');
 
@@ -303,7 +306,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
   const [isManualPos, setIsManualPos] = useState<boolean>(false);
 
   // Taxas e Registro (IGPM+1%) — o total de ITBI não é editável pela tela,
-  // sempre o calculado a partir do preço/tabela (despCartoriasCalculadas
+  // sempre o calculado a partir do preço/tabela (itbiNegociado
   // mais abaixo); `itbiTotalManual` continua existindo só porque o cálculo
   // ainda o consulta, mas sem nenhum campo de tela chamando o setter, fica
   // sempre `null`.
@@ -470,7 +473,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
   // Unidades "efetivas" para fins de seleção: some por completo quando a
   // tabela está vencida, mesmo que o Firestore ainda tenha as linhas — é o que
   // impede escolher Torre/Unidade e simular com preços desatualizados.
-  const dbUnitsEfetivos = tabelaVencida ? [] : dbUnits;
+  const dbUnitsEfetivos = tabelaForaDaVigencia ? [] : dbUnits;
 
   const uniqueTorres = React.useMemo(() => {
     return (Array.from(new Set(dbUnitsEfetivos.map(u => String(u.torre || '').trim()).filter(t => t !== ''))) as string[])
@@ -616,7 +619,8 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
     : 0;
   const price = Math.max(0, Math.round((precoTabelaOriginal - valorDescontoAVista) * 100) / 100);
 
-  const itbiValTabela = (hasUnitSelected && matchingRow) 
+  const itbiIsentoNaTabela = hasUnitSelected && !isFirstHomeLocal && isentoNoSegundoImovel(matchingRow?.itbi_primeiro_imovel, matchingRow?.itbi_segundo_imovel);
+  const itbiValTabela = (hasUnitSelected && matchingRow && !itbiIsentoNaTabela) 
     ? (isFirstHomeLocal 
         ? Number(matchingRow.itbi_primeiro_imovel || matchingRow.itbi_total || 0) 
         : Number(matchingRow.itbi_segundo_imovel || matchingRow.itbi_total || matchingRow.itbi_primeiro_imovel || 0))
@@ -648,16 +652,19 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
     if (Math.abs(valAtoITBI - itbiNoAtoAplicadoRef.current) > 0.005) base = valAtoITBI;
 
     const novoPrimeiroImovel = !isFirstHomeLocal;
-    const novoItbiTabela = (hasUnitSelected && matchingRow)
+    const novoItbiIsento = hasUnitSelected && !novoPrimeiroImovel && isentoNoSegundoImovel(matchingRow?.itbi_primeiro_imovel, matchingRow?.itbi_segundo_imovel);
+    const novoItbiTabela = (hasUnitSelected && matchingRow && !novoItbiIsento)
       ? (novoPrimeiroImovel
           ? Number(matchingRow.itbi_primeiro_imovel || matchingRow.itbi_total || 0)
           : Number(matchingRow.itbi_segundo_imovel || matchingRow.itbi_total || matchingRow.itbi_primeiro_imovel || 0))
       : 0;
-    const tetoNovoModo = isPagamentoAVistaEnabled
-      ? 0
-      : (itbiTotalManual !== null
-          ? itbiTotalManual
-          : (hasUnitSelected ? (novoItbiTabela > 0 ? novoItbiTabela : price * 0.0441) : 0));
+    const tetoNovoModo = itbiNegociado({
+      pagamentoAVista: isPagamentoAVistaEnabled,
+      totalManual: itbiTotalManual,
+      tabela: novoItbiTabela,
+      isento: novoItbiIsento,
+      preco: hasUnitSelected ? price : 0
+    });
     const aplicado = Math.round(Math.min(base, tetoNovoModo) * 100) / 100;
 
     itbiNoAtoBaseRef.current = base;
@@ -880,16 +887,16 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
     }
   }
 
-  // ITBI / REGISTRO TOTAL (Taxas cartorárias do empreendimento/unidade)
-  const despCartoriasCalculadas = hasUnitSelected 
-    ? (itbiValTabela > 0 ? itbiValTabela : (price * 0.0441))
-    : 0;
-
+  // ITBI / REGISTRO TOTAL (Taxas cartorárias do empreendimento/unidade).
   // No pagamento à vista o ITBI não entra na conta: fica zerado e passa a ser
   // responsabilidade do cliente, a partir da obtenção do Habite-se pelo empreendimento.
-  const valorTotalITBI = isPagamentoAVistaEnabled
-    ? 0
-    : (itbiTotalManual !== null ? itbiTotalManual : despCartoriasCalculadas);
+  const valorTotalITBI = itbiNegociado({
+    pagamentoAVista: isPagamentoAVistaEnabled,
+    totalManual: itbiTotalManual,
+    tabela: itbiValTabela,
+    isento: itbiIsentoNaTabela,
+    preco: hasUnitSelected ? price : 0
+  });
   const atoITBIValidado = Math.min(valAtoITBI, valorTotalITBI);
   const saldoITBI = Math.max(0, valorTotalITBI - atoITBIValidado);
   const despCartoriasEfetivas = valorTotalITBI;
@@ -2273,7 +2280,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
     is_carta_na_manga_enabled: cartaNaMangaEfetiva > 0,
     negociacao_snapshot: montarSnapshot(),
     avaliacao_bancaria: evaluation,
-    itbi_total: itbiValTabela,
+    itbi_total: valorTotalITBI,
     financiamento_maximo: maxFinancEfetivo,
     subsidio: subsidyEfetivo,
     fgts: fgtsEfetivo,
@@ -2483,7 +2490,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     currentProd?.id, currentCond?.id, selectedTorre, selectedUnidade, hasUnitSelected, isSimulationComplete,
-    simulationData, income, price, evaluation, itbiValTabela, maxFinancEfetivo, subsidyEfetivo, fgtsEfetivo,
+    simulationData, income, price, evaluation, itbiValTabela, valorTotalITBI, maxFinancEfetivo, subsidyEfetivo, fgtsEfetivo,
     valorAtoEfetivo, descontoAto, atoITBIValidado, totalFaseObraComITBI, totalFasePosComITBI,
     comissaoApartadaValor, comissaoApartadaParcelasQtd, negociacaoSnapshotJson
   ]);
@@ -2509,18 +2516,20 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
       {/* Só depois de as unidades do Firestore terminarem de carregar (dbUnitsLoaded): antes disso
           a lista está vazia e o aviso piscaria. */}
       {dbUnitsLoaded && !hasTable && (
-        <div className={`${tabelaVencida ? 'bg-rose-50 border-rose-200' : 'bg-amber-50 border-amber-200'} border rounded-xl p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm`}>
+        <div className={`${tabelaForaDaVigencia ? 'bg-rose-50 border-rose-200' : 'bg-amber-50 border-amber-200'} border rounded-xl p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm`}>
           <div className="flex items-center gap-3">
-            <div className={`p-2 ${tabelaVencida ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'} rounded-lg shrink-0`}>
+            <div className={`p-2 ${tabelaForaDaVigencia ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'} rounded-lg shrink-0`}>
               <AlertTriangle className="w-4 h-4" />
             </div>
             <div>
-              <h4 className={`text-xs font-bold ${tabelaVencida ? 'text-rose-900' : 'text-amber-900'}`}>
-                {tabelaVencida ? 'Tabela de Vendas Vencida' : 'Tabela de Vendas Não Importada'}
+              <h4 className={`text-xs font-bold ${tabelaForaDaVigencia ? 'text-rose-900' : 'text-amber-900'}`}>
+                {tabelaVencida ? 'Tabela de Vendas Vencida' : tabelaFutura ? 'Tabela de Vendas Ainda Não Vigente' : 'Tabela de Vendas Não Importada'}
               </h4>
-              <p className={`text-xs font-medium mt-0.5 ${tabelaVencida ? 'text-rose-800' : 'text-amber-800'}`}>
+              <p className={`text-xs font-medium mt-0.5 ${tabelaForaDaVigencia ? 'text-rose-800' : 'text-amber-800'}`}>
                 {tabelaVencida
                   ? `A validade desta tabela terminou em ${formatDateBr(currentProd.tableInfo?.validTo)}. Importe uma tabela nova para liberar a simulação com preços atualizados.`
+                  : tabelaFutura
+                  ? `A vigência desta tabela começa em ${formatDateBr(currentProd.tableInfo?.validFrom)}. A simulação será liberada nessa data.`
                   : 'Atenção: É necessário importar a tabela de vendas para este empreendimento.'}
               </p>
             </div>
@@ -2528,7 +2537,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
           <button
             type="button"
             onClick={() => onNavigateToImport(currentProd.id)}
-            className={`px-3.5 py-1.5 ${tabelaVencida ? 'bg-rose-600 hover:bg-rose-700' : 'bg-amber-600 hover:bg-amber-700'} text-white rounded-lg text-xs font-bold flex items-center gap-2 transition-all shrink-0 cursor-pointer`}
+            className={`px-3.5 py-1.5 ${tabelaForaDaVigencia ? 'bg-rose-600 hover:bg-rose-700' : 'bg-amber-600 hover:bg-amber-700'} text-white rounded-lg text-xs font-bold flex items-center gap-2 transition-all shrink-0 cursor-pointer`}
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
             <span>Importar Tabela (Excel)</span>

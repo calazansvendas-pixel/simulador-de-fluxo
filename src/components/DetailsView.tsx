@@ -6,8 +6,9 @@ import { ArrowLeft, RotateCcw, KeyRound, FileCheck2, Check, Coins, AlertTriangle
 import { formatarTelefoneBR } from '../utils/telefone';
 import { PieChart as RechartsPieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, BarChart, CartesianGrid, XAxis, YAxis, Bar, LabelList } from 'recharts';
 import { ActiveTab, Cargo, CommercialCondition, NegociacaoSnapshot, Product, SelectedUnit, SimulacaoReaberta, SimulationData, TelaVisibilitySettings } from '../types';
-import { formatCurrency, formatArea, parseCurrency, formatDateMonthYear, formatDeliveryText, formatForEdit, isTabelaVencida, formatDateBr, getTodayLocalISO } from '../utils/formatters';
-import { calculatePolicyRiskValues, ensureProductConditions, calcularParcelaPrice, resolveConditionForTorre, resolverDescontoConstrutora, resolverCartaNaMangaMaximo, isCartaNaMangaHabilitada, resolverTetoAtoComDesconto, resolverTetoAtoComDescontoEComissao, getConditionKind, isApenasFaseObra, calcularParcelamentoMorar, calcularDescontoAtoPremiado, ATO_PREMIADO_PCT_PADRAO, monthsBetweenDates, subtractMonthsFromDate, contarSemestraisJunhoDezembro, gerarDatasSemestrais, ConditionKind } from '../utils/calculations';
+import { formatCurrency, formatArea, parseCurrency, formatDateMonthYear, formatDeliveryText, formatForEdit, isTabelaVencida, isTabelaFutura, formatDateBr, getTodayLocalISO } from '../utils/formatters';
+import { isentoNoSegundoImovel } from '../utils/colunasDaTabela';
+import { calculatePolicyRiskValues, ensureProductConditions, calcularParcelaPrice, resolveConditionForTorre, resolverDescontoConstrutora, resolverCartaNaMangaMaximo, isCartaNaMangaHabilitada, resolverTetoAtoComDesconto, resolverTetoAtoComDescontoEComissao, getConditionKind, isApenasFaseObra, calcularParcelamentoMorar, calcularDescontoAtoPremiado, ATO_PREMIADO_PCT_PADRAO, monthsBetweenDates, subtractMonthsFromDate, vencimentoDasChaves, contarSemestraisJunhoDezembro, gerarDatasSemestrais, ConditionKind } from '../utils/calculations';
 import { itbiParcelavelNoTeto, extraNoAtoPorTravaDaParcela } from '../utils/bancoDireto';
 import { CONDICOES_APP } from '../config/telasApp';
 import { CLASSE_BOTAO_APARTAR_ATIVO, CLASSE_BOTAO_APARTAR_INATIVO, CONDICOES_BASE, ROTULO_CONDICAO_BASE, condicaoAlternadaComissao, condicaoBaseDe, isComissaoApartadaKind, telaDaCondicao } from '../utils/condicoesBase';
@@ -383,9 +384,11 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   // disponíveis para Torre/Unidade, bloqueando a simulação com preços
   // desatualizados até uma tabela nova ser importada.
   const tabelaVencida = isTabelaVencida(currentProd?.tableInfo?.validTo, currentDate);
+  const tabelaFutura = isTabelaFutura(currentProd?.tableInfo?.validFrom, currentDate);
+  const tabelaForaDaVigencia = tabelaVencida || tabelaFutura;
 
   // Get table rows for current product
-  const tableRows = tabelaVencida ? [] : (currentProd?.tableInfo?.rows || []);
+  const tableRows = tabelaForaDaVigencia ? [] : (currentProd?.tableInfo?.rows || []);
   const uniqueTorres = React.useMemo(() => {
     return (Array.from(new Set(tableRows.map(r => String(r[1] || '').trim()).filter(t => t !== ''))) as string[])
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
@@ -711,8 +714,9 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   // REFLEXO NO GAP INICIAL (SINAL TOTAL)
   const gapInicial = hasUnitSelected ? Math.max(0, price - totalNegoc) : 0;
 
+  const itbiIsentoNaTabela = hasUnitSelected && !isFirstHomeLocal && isentoNoSegundoImovel(matchingRow?.[8], matchingRow?.[9]);
   const despCartorias = hasUnitSelected
-    ? (itbiVal > 0 ? itbiVal : (price * 0.0441))
+    ? (itbiVal > 0 || itbiIsentoNaTabela ? itbiVal : (price * 0.0441))
     : 0;
 
   // ===================== MOTOR "PARCELAMENTO MORAR" =====================
@@ -746,7 +750,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   // antes do habite-se definida na política de crédito (não é editável na
   // ficha — é um parâmetro comercial, não algo que varia por simulação).
   const pmChavesMesesAntes = currentCond?.pmParcelaChavesMesesAntes ?? 2;
-  const pmChavesDataStr = deliveryDateRaw ? subtractMonthsFromDate(deliveryDateRaw, pmChavesMesesAntes) : '';
+  const pmChavesDataStr = deliveryDateRaw ? vencimentoDasChaves(deliveryDateRaw, pmChavesMesesAntes, hojeRef) : '';
   const chavesVencimentoStr = pmChavesDataStr ? formatDateMonthYear(pmChavesDataStr) : '';
 
   // Intermediárias semestrais: sempre em Junho e Dezembro de cada ano, entre
@@ -2022,7 +2026,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     currentProd.tableInfo.active &&
     currentProd.tableInfo.rows &&
     currentProd.tableInfo.rows.length > 0 &&
-    !tabelaVencida
+    !tabelaForaDaVigencia
   );
 
   const [isSavingSimulation, setIsSavingSimulation] = useState<boolean>(false);
@@ -2399,18 +2403,20 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       
       {/* ALERTA: TABELA DE VENDAS NÃO IMPORTADA OU VENCIDA */}
       {tabelasCarregadas && !hasTable && (
-        <div className={`${tabelaVencida ? 'bg-rose-50 border-rose-200' : 'bg-amber-50 border-amber-200'} border rounded-xl p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm`}>
+        <div className={`${tabelaForaDaVigencia ? 'bg-rose-50 border-rose-200' : 'bg-amber-50 border-amber-200'} border rounded-xl p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm`}>
           <div className="flex items-center gap-3">
-            <div className={`p-2 ${tabelaVencida ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'} rounded-lg shrink-0`}>
+            <div className={`p-2 ${tabelaForaDaVigencia ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'} rounded-lg shrink-0`}>
               <AlertTriangle className="w-4 h-4" />
             </div>
             <div>
-              <h4 className={`text-xs font-bold ${tabelaVencida ? 'text-rose-900' : 'text-amber-900'}`}>
-                {tabelaVencida ? 'Tabela de Vendas Vencida' : 'Tabela de Vendas Não Importada'}
+              <h4 className={`text-xs font-bold ${tabelaForaDaVigencia ? 'text-rose-900' : 'text-amber-900'}`}>
+                {tabelaVencida ? 'Tabela de Vendas Vencida' : tabelaFutura ? 'Tabela de Vendas Ainda Não Vigente' : 'Tabela de Vendas Não Importada'}
               </h4>
-              <p className={`text-xs font-medium mt-0.5 ${tabelaVencida ? 'text-rose-800' : 'text-amber-800'}`}>
+              <p className={`text-xs font-medium mt-0.5 ${tabelaForaDaVigencia ? 'text-rose-800' : 'text-amber-800'}`}>
                 {tabelaVencida
                   ? `A validade desta tabela terminou em ${formatDateBr(currentProd.tableInfo?.validTo)}. Importe uma tabela nova para liberar a simulação com preços atualizados.`
+                  : tabelaFutura
+                  ? `A vigência desta tabela começa em ${formatDateBr(currentProd.tableInfo?.validFrom)}. A simulação será liberada nessa data.`
                   : 'Atenção: É necessário importar a tabela de vendas para este empreendimento.'}
               </p>
             </div>
@@ -2418,7 +2424,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigateToImport(currentProd.id)}
-            className={`px-3.5 py-1.5 ${tabelaVencida ? 'bg-rose-600 hover:bg-rose-700' : 'bg-amber-600 hover:bg-amber-700'} text-white rounded-lg text-xs font-bold flex items-center gap-2 transition-all shrink-0 cursor-pointer`}
+            className={`px-3.5 py-1.5 ${tabelaForaDaVigencia ? 'bg-rose-600 hover:bg-rose-700' : 'bg-amber-600 hover:bg-amber-700'} text-white rounded-lg text-xs font-bold flex items-center gap-2 transition-all shrink-0 cursor-pointer`}
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
             <span>Importar Tabela (Excel)</span>

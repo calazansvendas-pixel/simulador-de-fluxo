@@ -22,6 +22,7 @@ import {
 import { MiniSwitch } from './MiniSwitch';
 import { CartaNaMangaRegra, CommercialCondition, DescontoConstrutoraRegra, Product, SelectedUnit, SimulationData } from '../types';
 import { formatCurrency, parseCurrency } from '../utils/formatters';
+import { isentoNoSegundoImovel } from '../utils/colunasDaTabela';
 import { calculatePresentValue, ensureProductConditions, calculatePolicyRiskValues, decomposeMorarMonths, getConditionKind, ConditionKind, chaveTorreTipologia, semRegrasDoProduto, limparRegrasLegadasDaFase2 } from '../utils/calculations';
 
 // Par "condição base -> condição com Comissão Apartada" dentro do mesmo
@@ -1250,7 +1251,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
       if (matchingRow[7] !== undefined) propertyPrice = parseCurrency(matchingRow[7]);
       const itbi1 = matchingRow[8] !== undefined ? parseCurrency(matchingRow[8]) : 0;
       const itbi2 = matchingRow[9] !== undefined ? parseCurrency(matchingRow[9]) : 0;
-      propertyITBI = (isFirstHome ?? true) ? (itbi1 || itbi2) : (itbi2 || itbi1);
+      propertyITBI = (isFirstHome ?? true) ? (itbi1 || itbi2) : isentoNoSegundoImovel(matchingRow[8], matchingRow[9]) ? 0 : (itbi2 || itbi1);
     }
   }
 

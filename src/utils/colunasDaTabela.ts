@@ -1,4 +1,4 @@
-import { COLUMN_DEFINITIONS, formatArea, normalizeHeader, parseM2Number } from './formatters';
+import { COLUMN_DEFINITIONS, formatArea, normalizeHeader, parseCurrency, parseM2Number } from './formatters';
 
 // Casa os títulos de uma linha com as colunas conhecidas. As colunas com `prioridade`
 // (Unidade e Preço) escolhem primeiro a melhor candidata da linha inteira; as demais ficam
@@ -120,6 +120,18 @@ export function avisoDeBloqueio(semPreco: string[], duplicadas: string[]): strin
   return avisos.length > 0 ? avisos.join(' ') : null;
 }
 
+// "0", "0,00" ou "R$ 0,00" digitados — diferente de célula vazia, traço ou texto.
+export function ehZeroExplicito(valor: unknown): boolean {
+  if (valor === 0) return true;
+  return typeof valor === 'string' && /^0+([.,]0+)*$/.test(valor.replace(/R\$|\s/g, ''));
+}
+
+// 2º imóvel isento: zero na coluna dele com o 1º preenchido. Célula vazia na planilha é gravada
+// como cópia do 1º, então este par só existe quando o zero foi digitado.
+export function isentoNoSegundoImovel(primeiro: unknown, segundo: unknown): boolean {
+  return ehZeroExplicito(segundo) && parseCurrency(primeiro as string | number) > 0;
+}
+
 // Converte as linhas abaixo do cabeçalho nas linhas da tabela de vendas e aponta o que bloqueia a importação.
 export function lerLinhasDaTabela(
   jsonData: unknown[][],
@@ -213,7 +225,7 @@ export function lerLinhasDaTabela(
     const preco = lerValorDaPlanilha(rawRow[colPreco]);
     const avaliacao = lerValorDaPlanilha(rawRow[colAvaliacao]);
     let itbi1 = lerValorDaPlanilha(rawRow[colItbi1]);
-    let itbi2 = lerValorDaPlanilha(rawRow[colItbi2]) || itbi1;
+    let itbi2 = ehZeroExplicito(rawRow[colItbi2]) ? 0 : (lerValorDaPlanilha(rawRow[colItbi2]) || itbi1);
     const areaPriv = parseM2Number(rawRow[colAreaPriv]);
     const areaQuintal = parseM2Number(rawRow[colQuintal]);
     const tipologia = String(rawRow[colTipologia] ?? '').trim() || '2 Quartos';

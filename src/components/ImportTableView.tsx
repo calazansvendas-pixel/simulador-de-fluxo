@@ -2,7 +2,7 @@ import React, { useState, useRef, useSyncExternalStore } from 'react';
 import { FileCheck, CheckCircle, AlertCircle, Trash2, CalendarClock, UploadCloud, Search, XCircle, Table as TableIcon, CheckCircle2, AlertTriangle, Loader2, Archive, ChevronDown, ChevronUp } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Product, TableInfo } from '../types';
-import { COLUMN_DEFINITIONS, formatCurrency, formatArea, parseCurrency, isTabelaVencida, formatDateBr } from '../utils/formatters';
+import { COLUMN_DEFINITIONS, formatCurrency, formatArea, parseCurrency, isTabelaVencida, isTabelaFutura, formatDateBr } from '../utils/formatters';
 import { imoveisService } from '../services/imoveisService';
 import { interpretarTabela, receberPlanilha, type LeituraDaPlanilha, type PreviaDaTabela } from '../utils/envioDaPlanilha';
 import { travaDaImportacao } from '../utils/travaDeGravacao';
@@ -51,6 +51,7 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
   // vez de agir sobre dados de outro empreendimento.
   const activeProd = products.find(p => p.id === activeImportProductId);
   const tabelaVencida = Boolean(activeProd?.tableInfo?.active) && isTabelaVencida(activeProd?.tableInfo?.validTo, currentDate);
+  const tabelaFutura = Boolean(activeProd?.tableInfo?.active) && isTabelaFutura(activeProd?.tableInfo?.validFrom, currentDate);
 
   const currentMonthDefaults = getCurrentMonthDates();
 
@@ -403,7 +404,8 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
               {products.map(p => {
                 const isActive = Boolean(p.tableInfo && p.tableInfo.active);
                 const isVencida = isActive && isTabelaVencida(p.tableInfo?.validTo, currentDate);
-                const rotulo = !isActive ? ' — ⚠️ Sem Tabela Ativa' : isVencida ? ' — ⏰ Tabela Vencida' : ' — ✓ Tabela Vigente';
+                const isFutura = isActive && isTabelaFutura(p.tableInfo?.validFrom, currentDate);
+                const rotulo = !isActive ? ' — ⚠️ Sem Tabela Ativa' : isVencida ? ' — ⏰ Tabela Vencida' : isFutura ? ' — ⏳ Ainda Não Vigente' : ' — ✓ Tabela Vigente';
                 return (
                   <option key={p.id} value={p.id}>
                     {p.name}{rotulo}
@@ -418,6 +420,12 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 shadow-2xs">
                   <AlertTriangle className="w-3.5 h-3.5" /> Tabela Vencida desde {formatDateBr(activeProd?.tableInfo?.validTo)} ({activeProd?.tableInfo?.rows?.length || 0} unid.)
+                </span>
+              </div>
+            ) : hasTable && tabelaFutura ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 shadow-2xs">
+                  <CalendarClock className="w-3.5 h-3.5" /> Vigente a partir de {formatDateBr(activeProd?.tableInfo?.validFrom)} ({activeProd?.tableInfo?.rows?.length || 0} unid.)
                 </span>
               </div>
             ) : hasTable ? (
@@ -491,6 +499,15 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
               </div>
             </div>
           </div>
+
+          {isTabelaFutura(validFrom, currentDate) && (
+            <div className="bg-amber-50 p-3 rounded-xl border border-amber-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <p className="text-[11px] text-amber-800 font-medium">
+                A vigência começa em {formatDateBr(validFrom)}. Se salvar agora, este empreendimento fica sem simulação até essa data, porque a tabela atual é substituída.
+              </p>
+            </div>
+          )}
 
           {/* ARQUIVO DO EXCEL (DROPZONE) */}
           <div className="space-y-2">
