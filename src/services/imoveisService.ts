@@ -159,7 +159,8 @@ export const imoveisService = {
   // Lista todos os empreendimentos (Tenta Firestore, cai para Mock Local)
   async listarEmpreendimentos() {
     try {
-      const snap = await getDocs(collection(db, 'empreendimentos'));
+      // Só vale a resposta do servidor: cache não confirma a política salva.
+      const snap = await getDocsFromServer(collection(db, 'empreendimentos'));
 
       if (snap.empty) {
         console.warn('Firestore sem dados de empreendimentos. Usando Mock (INITIAL_PRODUCTS).');

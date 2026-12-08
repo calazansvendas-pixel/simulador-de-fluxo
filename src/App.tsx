@@ -10,10 +10,11 @@ import { hojeEmSaoPaulo } from './utils/validadeSimulacao';
 import {
   EstadoDosLiberados,
   filtrarProdutosLiberados,
+  bloqueioDaReabertura,
   AVISO_LIBERADOS_CARREGANDO,
   AVISO_LIBERADOS_FALHA
 } from './utils/empreendimentosLiberados';
-import { lerPoliticaDoBanco, situacaoDaPolitica, gravacaoDaPolitica, AVISOS_DA_POLITICA } from './utils/politicaDoEmpreendimento';
+import { lerPoliticaDoBanco, situacaoDaPolitica, gravacaoDaPolitica, semMarcaDePoliticaSalva, AVISOS_DA_POLITICA } from './utils/politicaDoEmpreendimento';
 import { AvisoDeBloqueio } from './components/AvisoDeBloqueio';
 import { TELAS_APP } from './config/telasApp';
 
@@ -131,7 +132,7 @@ export default function App({ perfil, onSair }: AppProps) {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((p: Product) => {
+          return parsed.map(semMarcaDePoliticaSalva).map((p: Product) => {
             if (p.id === AMORAS_LEGACY_ID) {
               migratedAmorasRef.current = true;
               return { ...p, id: AMORAS_ID };
@@ -470,6 +471,11 @@ export default function App({ perfil, onSair }: AppProps) {
     }
     const alvo = products.find(p => p.id === (dados.empreendimento_id || sim.empreendimento_id));
     if (alvo) {
+      const bloqueio = bloqueioDaReabertura(alvo, estadoLiberados, ehAdministrador);
+      if (bloqueio) {
+        showToast(bloqueio);
+        return;
+      }
       const situacao = situacaoDaPolitica(alvo.politicaSalva, tabelasCarregadas);
       if (situacao !== 'ok') {
         showToast(`${AVISOS_DA_POLITICA[situacao].titulo}: ${alvo.name}.`);
@@ -686,7 +692,7 @@ export default function App({ perfil, onSair }: AppProps) {
     if (!gravacao.gravar) return;
     if (salvarExplicito) publicadas.add(id);
 
-    imoveisService.sincronizarEmpreendimento({
+    const gravando = imoveisService.sincronizarEmpreendimento({
       id,
       nome: updatedProduct.name,
       delivery_date_phase1: updatedProduct.deliveryDatePhase1 || updatedProduct.deliveryDate,
@@ -695,16 +701,18 @@ export default function App({ perfil, onSair }: AppProps) {
       politica_pendente: gravacao.politica_pendente,
       is_featured: updatedProduct.isFeatured || false,
       data_limite_validade: updatedProduct.dataLimiteValidade
-    }).then(resultado => {
+    });
+    gravando.then(resultado => {
       if (!salvarExplicito) return;
       if (resultado.success) {
         // Só libera o simulador depois de o banco confirmar a gravação.
         setProducts(prev => prev.map(p => p.id === id ? { ...p, politicaSalva: true } : p));
       } else {
         publicadas.delete(id);
-        showToast(`A política de ${updatedProduct.name} não foi gravada no banco: ${resultado.error}`);
       }
     });
+    // Quem avisa o usuário é a tela de Políticas (um aviso só).
+    return gravando;
   };
 
   const handleDeleteProduct = async (productId: string) => {

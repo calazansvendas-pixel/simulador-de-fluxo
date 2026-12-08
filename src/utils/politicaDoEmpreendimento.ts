@@ -4,6 +4,7 @@
 //   undefined = ainda não confirmada (carregando ou falha de leitura).
 
 import { CommercialCondition } from '../types';
+import { confirmarNoBanco, TEMPO_LIMITE_GRAVACAO_MS } from './gravacaoEmLote';
 
 export type SituacaoDaPolitica = 'ok' | 'carregando' | 'sem-politica' | 'nao-confirmada';
 
@@ -15,6 +16,35 @@ export function lerPoliticaDoBanco(dbEmp: { conditions?: unknown; politica_pende
 } {
   const conditions = Array.isArray(dbEmp.conditions) ? (dbEmp.conditions as CommercialCondition[]) : [];
   return { conditions, politicaSalva: conditions.length > 0 && dbEmp.politica_pendente !== true };
+}
+
+// Empreendimento restaurado do navegador: a marca de "política salva" só vale depois de o banco
+// confirmar de novo nesta sessão, então a antiga é descartada.
+export function semMarcaDePoliticaSalva<T extends { politicaSalva?: boolean }>(produto: T): T {
+  const copia = { ...produto };
+  delete copia.politicaSalva;
+  return copia;
+}
+
+// "Salvar Alterações": um único aviso, e o de sucesso só depois de o banco confirmar a gravação.
+export async function salvarPoliticaComAviso(
+  gravacao: Promise<{ success: boolean; error?: string }>,
+  avisar: (mensagem: string) => void,
+  ms: number = TEMPO_LIMITE_GRAVACAO_MS
+): Promise<boolean> {
+  let erro: string | undefined;
+  try {
+    const resultado = await confirmarNoBanco(gravacao, ms);
+    if (resultado.success) {
+      avisar('✓ Alterações salvas com sucesso!');
+      return true;
+    }
+    erro = resultado.error;
+  } catch (e) {
+    erro = e instanceof Error ? e.message : undefined;
+  }
+  avisar(`Falha ao salvar a política: ${erro || 'o banco não aceitou a gravação'}. Confira a internet e salve novamente.`);
+  return false;
 }
 
 export function situacaoDaPolitica(politicaSalva: boolean | undefined, cargaConcluida: boolean): SituacaoDaPolitica {

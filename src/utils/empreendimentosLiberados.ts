@@ -43,6 +43,18 @@ export function filtrarProdutosLiberados<T extends { id: string }>(
   return produtos.filter(p => liberados.has(p.id));
 }
 
-export const AVISO_LIBERADOS_CARREGANDO = 'Conferindo os empreendimentos liberados para o seu usuário...';
+// Reabrir uma simulação salva: devolve o motivo do bloqueio, ou null se pode abrir.
+export function bloqueioDaReabertura(
+  empreendimento: { id: string; name: string },
+  estado: EstadoDosLiberados,
+  ehAdministrador: boolean
+): string | null {
+  if (filtrarProdutosLiberados([empreendimento], estado, ehAdministrador).length > 0) return null;
+  if (estado.status === 'carregando') return AVISO_LIBERADOS_CARREGANDO;
+  if (estado.status === 'falha') return AVISO_LIBERADOS_FALHA;
+  return `Sem permissão: o empreendimento ${empreendimento.name} não está liberado para o seu usuário.`;
+}
+
+export const AVISO_LIBERADOS_CARREGANDO ='Conferindo os empreendimentos liberados para o seu usuário...';
 export const AVISO_LIBERADOS_FALHA =
   'Não foi possível conferir os empreendimentos liberados para o seu usuário. Verifique a internet e tente novamente.';

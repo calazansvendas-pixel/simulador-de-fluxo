@@ -17,8 +17,10 @@ import {
   Coins,
   CalendarClock,
   AlertTriangle,
-  Percent
+  Percent,
+  Loader2
 } from 'lucide-react';
+import { salvarPoliticaComAviso } from '../utils/politicaDoEmpreendimento';
 import { MiniSwitch } from './MiniSwitch';
 import { CartaNaMangaRegra, CommercialCondition, DescontoConstrutoraRegra, Product, SelectedUnit, SimulationData } from '../types';
 import { formatCurrency, parseCurrency } from '../utils/formatters';
@@ -51,7 +53,8 @@ interface PoliciesViewProps {
   activeProductId: string;
   onSelectProduct: (productId: string) => void;
   // `salvarExplicito` = botão "Salvar Alterações" (é o que libera o simulador para um empreendimento sem política).
-  onSaveProductPolicy: (updatedProduct: Product, salvarExplicito?: boolean) => void;
+  // Devolve a gravação em andamento, para a tela só avisar sucesso depois da confirmação do banco.
+  onSaveProductPolicy: (updatedProduct: Product, salvarExplicito?: boolean) => Promise<{ success: boolean; error?: string }> | void;
   onDeleteProduct: (productId: string) => void;
   onOpenNewProductModal: () => void;
   onShowToast: (message: string) => void;
@@ -122,7 +125,8 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
   // chega ao App, nem as automáticas (trocar de condição/fase salva o formulário
   // anterior). Os campos também ficam desabilitados via <fieldset disabled>.
   const somenteLeitura = !podeEditar;
-  const onSaveProductPolicy: typeof onSaveProductPolicyProp = (p, explicito) => { if (!somenteLeitura) onSaveProductPolicyProp(p, explicito); };
+  const onSaveProductPolicy: typeof onSaveProductPolicyProp = (p, explicito) => { if (!somenteLeitura) return onSaveProductPolicyProp(p, explicito); };
+  const [salvando, setSalvando] = useState<boolean>(false);
   const onDeleteProduct: typeof onDeleteProductProp = (id) => { if (!somenteLeitura) onDeleteProductProp(id); };
   const onOpenNewProductModal: typeof onOpenNewProductModalProp = () => { if (!somenteLeitura) onOpenNewProductModalProp(); };
   const activeProd = products.find(p => p.id === activeProductId) || products[0];
@@ -1048,7 +1052,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
   };
 
   const handleSavePolicy = () => {
-    if (somenteLeitura || !prodWithConds) return;
+    if (somenteLeitura || !prodWithConds || salvando) return;
     if (!productName.trim()) {
       onShowToast("O nome do empreendimento é obrigatório.");
       return;
@@ -1228,8 +1232,10 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
       conditions: updatedConditions
     };
 
-    onSaveProductPolicy(updatedProd, true);
-    onShowToast("✓ Alterações salvas com sucesso!");
+    const gravacao = onSaveProductPolicy(updatedProd, true);
+    if (!gravacao) return;
+    setSalvando(true);
+    salvarPoliticaComAviso(gravacao, onShowToast).finally(() => setSalvando(false));
   };
 
   // CALCULATIONS FOR DISPLAY CARDS
@@ -3475,10 +3481,11 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
               <button
                 onClick={handleSavePolicy}
                 type="button"
-                className="px-5 py-2.5 bg-morar-600 hover:bg-morar-700 text-white font-semibold rounded-xl text-xs shadow-xs transition-all flex items-center gap-2 cursor-pointer"
+                disabled={salvando}
+                className="px-5 py-2.5 bg-morar-600 hover:bg-morar-700 text-white font-semibold rounded-xl text-xs shadow-xs transition-all flex items-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
               >
-                <Save className="w-4 h-4" />
-                <span>Salvar Alterações</span>
+                {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                <span>{salvando ? 'Salvando...' : 'Salvar Alterações'}</span>
               </button>
             </div>
           )}

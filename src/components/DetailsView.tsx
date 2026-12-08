@@ -8,7 +8,7 @@ import { PieChart as RechartsPieChart, Pie, Cell, Tooltip as RechartsTooltip, Re
 import { ActiveTab, Cargo, CommercialCondition, NegociacaoSnapshot, Product, SelectedUnit, SimulacaoReaberta, SimulationData, TelaVisibilitySettings } from '../types';
 import { formatCurrency, formatArea, parseCurrency, formatDateMonthYear, formatDeliveryText, formatForEdit, isTabelaVencida, isTabelaFutura, formatDateBr, getTodayLocalISO } from '../utils/formatters';
 import { isentoNoSegundoImovel } from '../utils/colunasDaTabela';
-import { calculatePolicyRiskValues, ensureProductConditions, calcularParcelaPrice, resolveConditionForTorre, resolverDescontoConstrutora, resolverCartaNaMangaMaximo, isCartaNaMangaHabilitada, resolverTetoAtoComDesconto, resolverTetoAtoComDescontoEComissao, getConditionKind, isApenasFaseObra, calcularParcelamentoMorar, calcularDescontoAtoPremiado, ATO_PREMIADO_PCT_PADRAO, monthsBetweenDates, subtractMonthsFromDate, vencimentoDasChaves, contarSemestraisJunhoDezembro, gerarDatasSemestrais, ConditionKind } from '../utils/calculations';
+import { calculatePolicyRiskValues, ensureProductConditions, calcularParcelaPrice, resolveConditionForTorre, resolverDescontoConstrutora, resolverCartaNaMangaMaximo, isCartaNaMangaHabilitada, resolverTetoAtoComDesconto, resolverTetoAtoComDescontoEComissao, getConditionKind, isApenasFaseObra, calcularParcelamentoMorar, calcularDescontoAtoPremiado, ATO_PREMIADO_PCT_PADRAO, monthsBetweenDates, subtractMonthsFromDate, vencimentoDasChaves, inicioDoPosObra, contarSemestraisJunhoDezembro, gerarDatasSemestrais, ConditionKind } from '../utils/calculations';
 import { itbiParcelavelNoTeto, extraNoAtoPorTravaDaParcela } from '../utils/bancoDireto';
 import { CONDICOES_APP } from '../config/telasApp';
 import { CLASSE_BOTAO_APARTAR_ATIVO, CLASSE_BOTAO_APARTAR_INATIVO, CONDICOES_BASE, ROTULO_CONDICAO_BASE, condicaoAlternadaComissao, condicaoBaseDe, isComissaoApartadaKind, telaDaCondicao } from '../utils/condicoesBase';
@@ -785,10 +785,10 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     : Math.min(pmMaxPosObraMeses, pmQtdPosObraManual !== null ? pmQtdPosObraManual : pmMaxPosObraMeses);
 
   // Datas de início: a 1ª mensal de obra vence no mês seguinte à venda; a 1ª
-  // parcela pós-obra vence no mês seguinte à entrega (habite-se).
+  // parcela pós-obra vence no mês seguinte à entrega (habite-se), nunca antes da data-base.
   const pmMensalObraDataInicioStr = hasUnitSelected ? subtractMonthsFromDate(hojeRef, -1) : '';
   const pmMensalObraDataInicio = pmMensalObraDataInicioStr ? formatDateMonthYear(pmMensalObraDataInicioStr) : '';
-  const pmPosObraDataInicioStr = (hasUnitSelected && deliveryDateRaw) ? subtractMonthsFromDate(deliveryDateRaw, -1) : '';
+  const pmPosObraDataInicioStr = (hasUnitSelected && deliveryDateRaw) ? inicioDoPosObra(deliveryDateRaw, hojeRef) : '';
   const pmPosObraDataInicio = pmPosObraDataInicioStr ? formatDateMonthYear(pmPosObraDataInicioStr) : '';
 
   // Valor de "Ato (Imóvel)" (opção "À Vista") que quita tudo de uma vez,
