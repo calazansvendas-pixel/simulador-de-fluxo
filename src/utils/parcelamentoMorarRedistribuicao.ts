@@ -345,6 +345,60 @@ function nucleoRedistribuicao(ctx: PmContexto, chave: string, novo: number, avis
 }
 
 /**
+ * O total da negociação mudou (um desconto foi ligado ou desligado) sem ninguém editar parcela:
+ * distribui só a diferença entre os blocos de cadeado aberto. Travados não se mexem; o Ato, se aberto,
+ * recebe o que não couber nas séries (ou cede junto com elas). Devolve null se o fluxo já fecha.
+ * Se não couber (abertos no teto da política, zerados, ou tudo travado), pede o modal com a
+ * diferença inteira, que é o que `aplicarDestinoParcelamentoMorar` joga no destino escolhido.
+ */
+export function reequilibrarParcelamentoMorar(ctx: PmContexto): PmResultado | null {
+  const ato = ctx.blocos.find(b => b.chave === 'ato');
+  if (!ato) return null;
+  const atuais: Record<string, number> = Object.fromEntries(ctx.blocos.map(b => [b.chave, b.valor]));
+  const somaSeries = ctx.blocos.filter(b => b.chave !== 'ato').reduce((t, b) => t + b.valor, 0);
+  const gap = r2(ctx.totalPara(ato.valor) - ato.valor - somaSeries); // > 0 falta distribuir; < 0 sobrou
+  if (Math.abs(gap) < 0.01) return null;
+
+  const atoAbsorve = !ato.travado;
+  const ctxT: PmContexto = ctx.tetoPara
+    ? { ...ctx, blocos: ctx.blocos.map(b => (b.chave === 'ato' ? b : { ...b, teto: ctx.tetoPara!(b.chave, ato.valor) })) }
+    : ctx;
+  const valores = { ...atuais };
+  const unidades = montarUnidades(ctxT.blocos.filter(b => b.chave !== 'ato' && !b.travado), valores);
+  const semEspaco = (modo: 'jogar' | 'descontar'): PmResultado =>
+    ({ tipo: 'modal', modo, diferenca: Math.abs(gap), valores: atuais });
+
+  if (gap > 0) {
+    const sobra = encherPorMargem(unidades, gap);
+    gravarUnidades(unidades, valores);
+    if (sobra > 0.004) {
+      if (!atoAbsorve) return semEspaco('jogar');
+      valores.ato = r2(valores.ato + sobra);
+    }
+  } else {
+    const fontes = atoAbsorve
+      ? [...unidades, { chaves: ['ato'], valor: valores.ato, teto: Infinity, piso: ato.piso }]
+      : unidades;
+    const faltou = reduzirAtePiso(fontes, -gap);
+    gravarUnidades(fontes, valores);
+    if (faltou > 0.004) return semEspaco('descontar');
+  }
+
+  const fechado = fecharNoCentavo(ctxT, valores, atoAbsorve ? [] : ['ato'], atoAbsorve);
+  // Ato travado não leva nem os centavos de arredondamento: vão para uma parcela única aberta (Chaves ou Semestral).
+  if (!atoAbsorve && fechado.ato !== ato.valor) {
+    const somaFechada = ctxT.blocos.filter(b => b.chave !== 'ato').reduce((t, b) => t + fechado[b.chave], 0);
+    const resto = r2(ctx.totalPara(ato.valor) - ato.valor - somaFechada);
+    const avulsa = ctxT.blocos.filter(b => b.chave !== 'ato' && !b.travado && !b.meses && fechado[b.chave] + resto >= 0).pop();
+    if (avulsa) {
+      fechado[avulsa.chave] = r2(fechado[avulsa.chave] + resto);
+      fechado.ato = ato.valor;
+    }
+  }
+  return { tipo: 'aplicar', valores: fechado };
+}
+
+/**
  * Resolve o modal "para onde jogar / de onde descontar" com ATRIBUIÇÃO DIRETA, sem passar por teto, rateio
  * ou fechamento automático:
  *  - parte do estado ATUAL (snapshot de antes do modal), não do plano parcial calculado ao abrir o modal —

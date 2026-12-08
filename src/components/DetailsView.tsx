@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { redistribuirParcelamentoMorar, redistribuirPorPasso, aplicarDestinoParcelamentoMorar, PmContexto, PmDestino } from '../utils/parcelamentoMorarRedistribuicao';
+import { redistribuirParcelamentoMorar, redistribuirPorPasso, reequilibrarParcelamentoMorar, aplicarDestinoParcelamentoMorar, PmContexto, PmDestino } from '../utils/parcelamentoMorarRedistribuicao';
 import { PainelFinanciamento } from './PainelFinanciamento';
 import { ArrowLeft, RotateCcw, KeyRound, FileCheck2, Check, Coins, AlertTriangle, FileSpreadsheet, PieChart, Printer, ChevronDown, Save, Loader2, HandCoins, Phone } from 'lucide-react';
 import { formatarTelefoneBR } from '../utils/telefone';
@@ -491,12 +491,12 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     setCartaNaManga(v);
     if (v <= 0) setCartaNaMangaAtiva(false);
     else if (cartaNaManga <= 0) setCartaNaMangaAtiva(true);
-    setValAtoManual(null);
+    ajustarAposMudarDesconto();
   };
   const handleToggleCartaNaManga = () => {
     if (cartaNaMangaDigitada <= 0) return;
     setCartaNaMangaAtiva(v => !v);
-    setValAtoManual(null);
+    ajustarAposMudarDesconto();
   };
   const evaluation = hasUnitSelected && matchingRow ? parseCurrency(matchingRow[6]) : 0;
 
@@ -853,10 +853,6 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     semestraisValoresManuais: pmIsAVistaActive ? Array(pmSemestraisQtdEfetiva).fill(0) : [],
     mensalObraValorManual: pmIsAVistaActive ? 0 : null
   }) : pm;
-  // "Sinal Total" no mesmo sentido do Bloco 1 do Banco Direto: o que falta do
-  // valor do imóvel antes de descontar o Ato em si (Ato + este saldo = tudo
-  // que precisa ser pago fora do Ato: mensais de obra + semestrais + chaves).
-  const pmSinalTotal = pm.saldoAPagarDireto + pm.atoEfetivo;
   // Limites da política por rubrica (mesma base do motor: valor do imóvel líquido do desconto do Ato Premiado).
   // Passar do limite só pinta o campo de vermelho — não trava nem altera o cálculo (o Ato absorve a diferença).
   const pmValorUtilizado = Math.max(0, price - pm.descontoAtoPremiado - (hasUnitSelected ? maxFinanc : 0));
@@ -868,6 +864,9 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   // Pós-Obra) contra o valor líquido da negociação (imóvel − desconto do Ato Premiado − recursos).
   const pmTotalDistribuido = Math.round((pm.atoEfetivo + pmMensaisAntecipadas + pm.saldoAPagarDireto) * 100) / 100;
   const pmValorAlvoDistribuicao = Math.round(pmValorUtilizado * 100) / 100;
+  // "Sinal Total" (Operação Bancária): o líquido da negociação fora a 1ª/2ª Mensal. Sai do preço e dos descontos,
+  // não da soma das parcelas, para acompanhar na hora qualquer desconto ligado ou desligado.
+  const pmSinalTotal = Math.max(0, Math.round((pmValorAlvoDistribuicao - pmMensaisAntecipadas) * 100) / 100);
   const pmDiferencaDistribuido = Math.round((pmTotalDistribuido - pmValorAlvoDistribuicao) * 100) / 100;
 
   // Passos dos botões +/- vêm da Política de Crédito (0 desativa os botões daquele campo).
@@ -983,6 +982,36 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     const res = aplicarDestinoParcelamentoMorar(pmContexto(), pend.valores, pend.origem, pend.modo, pend.diferenca, destino);
     if (res.aviso) onShowToast?.(res.aviso);
     pmAplicarValores(res.valores, pend.origem, pend.travar !== false);
+  };
+
+  // Ligar/desligar um desconto muda o total a fechar, mas as parcelas já ajustadas ficam com valor fixo:
+  // no render seguinte (já com o preço/desconto novo) a diferença é distribuída entre as de cadeado aberto.
+  // Só os cliques nos descontos pedem isso — reabrir uma simulação salva mantém os valores gravados.
+  const pmReequilibrarRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (!pmReequilibrarRef.current) return;
+    pmReequilibrarRef.current = false;
+    const temAjusteManual = valAtoManual !== null || pmMensalObraValorManual !== null || pmChavesValorManual !== null
+      || pmPosObraValorManual !== null || Object.keys(pmSemestralValorManual).length > 0;
+    // Sem ajuste manual o motor já recalcula tudo sozinho; no Pgtº à vista o Ato quita o total.
+    if (!isParcelamentoMorar || !hasUnitSelected || pmIsAVistaActive || !temAjusteManual) return;
+    const res = reequilibrarParcelamentoMorar(pmContexto());
+    if (res?.tipo === 'aplicar') pmAplicarValores(res.valores, 'ato', !!pmLocks['ato']);
+    else if (res?.tipo === 'modal') {
+      setPmDestinoPendente({ origem: 'ato', valores: res.valores, diferenca: res.diferenca, modo: res.modo, travar: !!pmLocks['ato'] });
+    }
+  });
+
+  // Troca de desconto que muda o preço (Construtora / Carta na Manga). No Parcelamento Morar o Ato é
+  // mantido e as parcelas se ajustam; nas demais condições o Ato volta ao sugerido para o preço novo.
+  const ajustarAposMudarDesconto = () => {
+    if (isParcelamentoMorar) pmReequilibrarRef.current = true;
+    else setValAtoManual(null);
+  };
+
+  const alternarAtoPremiado = (ativo: boolean) => {
+    pmReequilibrarRef.current = true;
+    setIsAtoPremiadoEnabled(ativo);
   };
 
   // Limpar o campo (null) devolve o bloco ao automático e abre o cadeado dele.
@@ -2750,7 +2779,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                     <MiniSwitch
                       ativo={isAtoPremiadoEnabled}
                       disabled={!hasUnitSelected || isPagamentoAVistaAtivoManual}
-                      onToggle={() => setIsAtoPremiadoEnabled(!isAtoPremiadoEnabled)}
+                      onToggle={() => alternarAtoPremiado(!isAtoPremiadoEnabled)}
                       title={isPagamentoAVistaAtivoManual ? 'Não acumula no Pgtº à vista' : (isAtoPremiadoEnabled ? 'Ato Premiado ativo — clique para desativar' : 'Ativar Ato Premiado')}
                     />
                     <strong className={isAtoPremiadoEnabled ? 'text-emerald-600 font-bold' : 'text-slate-600 font-semibold'}>
@@ -2766,9 +2795,9 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                       disabled={descontoConstrutoraRegra <= 0 || isPagamentoAVistaAtivoManual}
                       onClick={() => {
                         // Um Ato digitado antes da troca ficaria preso ao preço antigo: volta para o
-                        // Ato sugerido, recalculado com o preço novo.
+                        // Ato sugerido (no Parcelamento Morar, o Ato fica e as parcelas se ajustam).
                         setDescontoConstrutoraAtivo(v => !v);
-                        setValAtoManual(null);
+                        ajustarAposMudarDesconto();
                       }}
                       title={isPagamentoAVistaAtivoManual ? 'Não acumula no Pgtº à vista' : descontoConstrutoraRegra <= 0
                         ? 'Nenhuma regra de Desconto Construtora para esta unidade'
@@ -3038,7 +3067,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
             isAtoPremiadoActive={isAtoPremiadoEnabled}
             onToggleAtoPremiado={(ativo) => {
               if (ativo && isPagamentoAVistaAtivoManual) { onShowToast?.('Não acumula no Pgtº à vista: só o Desconto à Vista fica ativo.'); return; }
-              setIsAtoPremiadoEnabled(ativo);
+              alternarAtoPremiado(ativo);
             }}
             // "Pgtº à vista" — botão de cabeçalho igual ao do Sinal c/ Morar: aplica
             // o desconto à vista da política, zera o ITBI e quita tudo no Ato. Único
