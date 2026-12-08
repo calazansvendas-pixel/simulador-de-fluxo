@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ShieldCheck, RefreshCw, Check, Eye, X, Pencil, Ban, PlayCircle, Trash2, Crown, ArrowLeftRight, Filter, ChevronDown, ChevronUp, Search, Building2 } from 'lucide-react';
 import { PerfilUsuario, Cargo, StatusConta, Product } from '../types';
 import { authService } from '../services/authService';
+import { ErroDeLista } from './ErroDeLista';
 import { TELAS_APP, CARGOS, TELAS_PADRAO_POR_CARGO, CAMPOS_EDITAVEIS_EQUIPE, CONDICOES_APP } from '../config/telasApp';
 
 interface AdminPanelViewProps {
@@ -194,11 +195,20 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ onShowToast, usu
 
   useEffect(() => { carregarEmpPadrao(); }, []);
 
+  const [erroPendentes, setErroPendentes] = useState<string | null>(null);
+  const [erroAtivos, setErroAtivos] = useState<string | null>(null);
+  // Perfis que ficaram de fora da última aplicação em massa (fica na tela até aplicar de novo).
+  const [naoSincronizados, setNaoSincronizados] = useState<{ cargo: Cargo; nomes: string[] } | null>(null);
+
   const carregar = async () => {
     setCarregando(true);
-    const [p, a] = await Promise.all([authService.listarPendentes(), authService.listarAtivosEPausados()]);
-    setPendentes(p);
-    setAtivos(a);
+    const [resPendentes, resAtivos] = await Promise.all([authService.listarPendentes(), authService.listarAtivosEPausados()]);
+    // Em falha, mantém o que já estava na tela e mostra o erro.
+    setErroPendentes(resPendentes.error || null);
+    setErroAtivos(resAtivos.error || null);
+    if (!resAtivos.error) setAtivos(resAtivos.dados);
+    const p = resPendentes.dados;
+    if (!resPendentes.error) setPendentes(p);
     setAjustePendente(prev => {
       const novo = { ...prev };
       p.forEach(u => {
@@ -461,8 +471,12 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ onShowToast, usu
     setConfirmandoAplicacaoMassa(false);
     if (res.success) {
       const afetados = res.afetados ?? 0;
+      const falhas = res.naoSincronizados ?? [];
+      setNaoSincronizados(falhas.length > 0 ? { cargo: pmCargo, nomes: falhas } : null);
       onShowToast(
-        afetados > 0
+        falhas.length > 0
+          ? `Atenção: padrão do cargo salvo, mas ${falhas.length} perfil(is) de ${pmCargo} NÃO foram sincronizados.`
+          : afetados > 0
           ? `Permissões aplicadas para ${afetados} conta${afetados === 1 ? '' : 's'} com o cargo ${pmCargo} e salvas como padrão do cargo.`
           : `Nenhuma conta com o cargo ${pmCargo} no momento — permissões salvas como padrão do cargo para futuros cadastros.`
       );
@@ -517,10 +531,23 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ onShowToast, usu
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <StatTile n={pendentes.length} label="Pendentes de aprovação" tone="amber" />
-        <StatTile n={totalAtivos} label="Usuários ativos" tone="sky" />
-        <StatTile n={totalPausados} label="Contas pausadas" tone="slate" />
+        <StatTile n={erroPendentes && pendentes.length === 0 ? '–' : pendentes.length} label="Pendentes de aprovação" tone="amber" />
+        <StatTile n={erroAtivos && ativos.length === 0 ? '–' : totalAtivos} label="Usuários ativos" tone="sky" />
+        <StatTile n={erroAtivos && ativos.length === 0 ? '–' : totalPausados} label="Contas pausadas" tone="slate" />
       </div>
+
+      {naoSincronizados && (
+        <div role="alert" className="text-xs rounded-xl border border-amber-300 bg-amber-50 text-amber-900 p-3.5">
+          <strong className="block font-bold">
+            {naoSincronizados.nomes.length} perfil(is) de {naoSincronizados.cargo} não foram sincronizados
+          </strong>
+          <span className="font-medium">
+            {naoSincronizados.nomes.slice(0, 10).join(', ')}
+            {naoSincronizados.nomes.length > 10 ? ` e mais ${naoSincronizados.nomes.length - 10}` : ''}.
+            {' '}Confira a conexão e aplique as permissões do cargo novamente.
+          </span>
+        </div>
+      )}
 
       {/* EDITAR PERMISSÕES POR CARGO (EM MASSA) */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -646,6 +673,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ onShowToast, usu
               <button
                 type="button"
                 onClick={() => setConfirmandoAplicacaoMassa(true)}
+                disabled={!!erroAtivos}
+                title={erroAtivos ? 'Atualize a lista de usuários antes de aplicar.' : undefined}
                 className="px-4 py-2 text-xs font-bold text-white bg-morar-600 hover:bg-morar-700 rounded-xl cursor-pointer"
               >
                 {usuariosDoCargoEmMassa.length > 0
@@ -775,10 +804,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ onShowToast, usu
           onLimpar={limparFiltrosPend}
         />
 
+        {erroPendentes && !carregando && (
+          <ErroDeLista mensagem={`Não foi possível consultar os cadastros pendentes: ${erroPendentes}`} onTentarNovamente={carregar} />
+        )}
         {carregando ? (
           <div className="p-8 text-center text-sm text-slate-400">Carregando...</div>
         ) : pendentes.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-400">Nenhum cadastro esperando aprovação.</div>
+          erroPendentes ? null : <div className="p-8 text-center text-sm text-slate-400">Nenhum cadastro esperando aprovação.</div>
         ) : pendentesFiltrados.length === 0 ? (
           <div className="p-8 text-center space-y-2">
             <p className="text-sm text-slate-500">Nenhum cadastro pendente bate com os filtros escolhidos.</p>
@@ -995,10 +1027,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ onShowToast, usu
           onLimpar={limparFiltrosAtiv}
         />
 
+        {erroAtivos && !carregando && (
+          <ErroDeLista mensagem={`Não foi possível consultar os usuários: ${erroAtivos}`} onTentarNovamente={carregar} />
+        )}
         {carregando ? (
           <div className="p-8 text-center text-sm text-slate-400">Carregando...</div>
         ) : ativos.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-400">Nenhum usuário ativo ainda.</div>
+          erroAtivos ? null : <div className="p-8 text-center text-sm text-slate-400">Nenhum usuário ativo ainda.</div>
         ) : ativosFiltrados.length === 0 ? (
           <div className="p-8 text-center space-y-2">
             <p className="text-sm text-slate-500">Nenhum usuário bate com os filtros escolhidos.</p>
@@ -1528,7 +1563,7 @@ const PainelFiltroUsuarios: React.FC<PainelFiltroUsuariosProps> = ({ aberto, ras
   );
 };
 
-const StatTile: React.FC<{ n: number; label: string; tone: 'amber' | 'sky' | 'slate' }> = ({ n, label, tone }) => {
+const StatTile: React.FC<{ n: number | string; label: string; tone: 'amber' | 'sky' | 'slate' }> = ({ n, label, tone }) => {
   const cores = { amber: 'text-amber-600', sky: 'text-morar-600', slate: 'text-slate-700' }[tone];
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-4">

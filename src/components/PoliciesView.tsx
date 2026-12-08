@@ -497,6 +497,8 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
 
   // Modal State for New Commercial Condition
   const [isNewConditionModalOpen, setIsNewConditionModalOpen] = useState<boolean>(false);
+  // Empreendimento aguardando a confirmação de exclusão (o botão "Excluir" nunca apaga direto).
+  const [exclusaoPendente, setExclusaoPendente] = useState<{ id: string; name: string } | null>(null);
   const [newConditionName, setNewConditionName] = useState<string>('');
   const newCondInputRef = useRef<HTMLInputElement>(null);
 
@@ -1504,7 +1506,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
             </span>
             {!somenteLeitura && (
             <button
-              onClick={() => onDeleteProduct(activeProductId)}
+              onClick={() => activeProd && setExclusaoPendente({ id: activeProd.id, name: activeProd.name })}
               type="button"
               className="text-xs text-rose-600 hover:text-rose-700 font-semibold flex items-center gap-1 bg-rose-50 px-3 py-2 rounded-xl border border-rose-100 transition-all shrink-0 cursor-pointer"
             >
@@ -3551,6 +3553,52 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* CONFIRMAÇÃO OBRIGATÓRIA DA EXCLUSÃO DO EMPREENDIMENTO */}
+      {exclusaoPendente && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="titulo-excluir-empreendimento"
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setExclusaoPendente(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setExclusaoPendente(null);
+          }}
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <h3 id="titulo-excluir-empreendimento" className="text-base font-bold text-slate-900">
+              Excluir o empreendimento "{exclusaoPendente.name}"?
+            </h3>
+            <p className="text-xs font-medium text-slate-600">
+              A ação é <strong className="text-rose-700">irreversível no banco de dados</strong>: o empreendimento, a política
+              comercial, as unidades e as tabelas arquivadas são apagados para todos os usuários.
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setExclusaoPendente(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteProduct(exclusaoPendente.id);
+                  setExclusaoPendente(null);
+                }}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-xs cursor-pointer"
+              >
+                Excluir definitivamente
+              </button>
+            </div>
           </div>
         </div>
       )}

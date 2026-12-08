@@ -21,6 +21,7 @@ import { parseM2Number, parseCurrency, formatArea } from '../utils/formatters';
 import { unidadesLidas } from '../utils/unidadesDoBanco';
 import { ehZeroExplicito } from '../utils/colunasDaTabela';
 import { substituirTabela, type Documento } from '../utils/substituicaoDeTabela';
+import { confirmarNoBanco, excluirUmAUm } from '../utils/gravacaoEmLote';
 
 /*
  * ESTRUTURA DO FIRESTORE — EMPREENDIMENTOS, UNIDADES E SIMULAÇÕES
@@ -294,8 +295,11 @@ export const imoveisService = {
   // Limpa/Exclui todas as unidades vinculadas a um empreendimento específico
   async limparUnidadesEmpreendimento(empId: string) {
     try {
-      const snap = await getDocs(query(collection(db, 'unidades'), where('empreendimento_id', '==', empId)));
-      await commitEmLotes(snap.docs, (batch, d) => batch.delete(d.ref));
+      // Lê do servidor: sem conexão falha aqui, antes de enfileirar qualquer exclusão.
+      await confirmarNoBanco((async () => {
+        const snap = await getDocsFromServer(query(collection(db, 'unidades'), where('empreendimento_id', '==', empId)));
+        await commitEmLotes(snap.docs, (batch, d) => batch.delete(d.ref));
+      })());
       return { success: true };
     } catch (e: any) {
       console.error('Exceção ao excluir unidades:', e);
@@ -311,12 +315,14 @@ export const imoveisService = {
     try {
       if (!UUID_REGEX.test(empId)) return { success: true }; // id local nunca sincronizado, nada a excluir no banco
 
-      const [unidades, arquivadas] = await Promise.all([
-        getDocs(query(collection(db, 'unidades'), where('empreendimento_id', '==', empId))),
-        getDocs(query(collection(db, 'tabelas_arquivadas'), where('empreendimento_id', '==', empId)))
-      ]);
-      await commitEmLotes([...unidades.docs, ...arquivadas.docs], (batch, d) => batch.delete(d.ref));
-      await deleteDoc(doc(db, 'empreendimentos', empId));
+      await confirmarNoBanco((async () => {
+        const [unidades, arquivadas] = await Promise.all([
+          getDocsFromServer(query(collection(db, 'unidades'), where('empreendimento_id', '==', empId))),
+          getDocsFromServer(query(collection(db, 'tabelas_arquivadas'), where('empreendimento_id', '==', empId)))
+        ]);
+        await commitEmLotes([...unidades.docs, ...arquivadas.docs], (batch, d) => batch.delete(d.ref));
+        await deleteDoc(doc(db, 'empreendimentos', empId));
+      })());
       return { success: true };
     } catch (e: any) {
       console.error('Exceção ao excluir empreendimento:', e);
@@ -479,7 +485,7 @@ export const imoveisService = {
   // Exclui uma simulação salva pelo id
   async excluirSimulacao(id: string) {
     try {
-      await deleteDoc(doc(db, 'simulacoes', id));
+      await confirmarNoBanco(deleteDoc(doc(db, 'simulacoes', id)));
       return { success: true };
     } catch (e: any) {
       console.warn('Erro ao excluir simulação:', e);
@@ -490,18 +496,10 @@ export const imoveisService = {
   // Exclui várias simulações salvas de uma vez (seleção em lote na tela de
   // Simulações Salvas). As regras do Firestore restringem quais documentos cada
   // usuário pode de fato apagar (a própria, ou qualquer uma se Administrador)
-  // — por isso cada exclusão é tentada separadamente e devolvemos quantas
-  // foram realmente excluídas, para avisar quando o lote pedido for maior que
-  // o permitido.
+  // — por isso cada exclusão é tentada separadamente e devolvemos quais ids
+  // foram realmente excluídos e quais falharam.
   async excluirSimulacoesEmLote(ids: string[]) {
-    if (ids.length === 0) return { success: true, excluidas: 0 };
-    try {
-      const resultados = await Promise.allSettled(ids.map(id => deleteDoc(doc(db, 'simulacoes', id))));
-      return { success: true, excluidas: resultados.filter(r => r.status === 'fulfilled').length };
-    } catch (e: any) {
-      console.warn('Erro ao excluir simulações em lote:', e);
-      return { success: false, error: mensagemDeErro(e, 'Erro de conexão') };
-    }
+    return excluirUmAUm(ids, id => deleteDoc(doc(db, 'simulacoes', id)));
   },
 
   // Guarda a tabela de vendas atualmente vigente de um empreendimento em
