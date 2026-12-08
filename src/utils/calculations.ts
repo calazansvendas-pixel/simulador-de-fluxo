@@ -1865,6 +1865,25 @@ export function subtractMonthsFromDate(dateStr?: string, months: number = 0): st
 }
 
 /**
+ * ITBI / Registro que vale na ficha (e vai para o histórico): zero no pagamento à vista; senão o
+ * ajuste manual; senão o da tabela (zero só se isento) e, sem valor na tabela, 4,41% do preço.
+ */
+export function itbiNegociado(o: { pagamentoAVista: boolean; totalManual: number | null; tabela: number; isento: boolean; preco: number }): number {
+  if (o.pagamentoAVista) return 0;
+  if (o.totalManual !== null) return o.totalManual;
+  return o.tabela > 0 || o.isento ? o.tabela : o.preco * 0.0441;
+}
+
+/**
+ * Vencimento da Parcela de Chaves: `mesesAntes` da entrega, mas nunca antes da data-base da
+ * proposta (com a entrega próxima, a parcela nasceria vencida).
+ */
+export function vencimentoDasChaves(entrega: string | undefined, mesesAntes: number, dataBase: string): string {
+  const calculado = subtractMonthsFromDate(entrega, mesesAntes);
+  return calculado && calculado < dataBase ? dataBase : calculado;
+}
+
+/**
  * Conta quantas datas de Junho ou Dezembro caem estritamente entre `hojeStr`
  * e `chavesDataStr` (os dois extremos não contam: um Junho/Dezembro que já
  * passou não gera intermediária, e a própria data das chaves é uma parcela à

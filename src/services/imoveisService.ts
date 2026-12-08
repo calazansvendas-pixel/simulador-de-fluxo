@@ -19,6 +19,7 @@ import { commitEmLotes, desempacotarJson, empacotarJson, idSeguro, mensagemDeErr
 import { INITIAL_PRODUCTS } from '../data/initialProducts';
 import { parseM2Number, parseCurrency, formatArea } from '../utils/formatters';
 import { unidadesLidas } from '../utils/unidadesDoBanco';
+import { ehZeroExplicito } from '../utils/colunasDaTabela';
 import { substituirTabela, type Documento } from '../utils/substituicaoDeTabela';
 
 /*
@@ -124,7 +125,7 @@ export const imoveisService = {
       const avaliacao = parseCurrency(row[6]);
       const preco = parseCurrency(row[7]);
       let itbi1 = parseCurrency(row[8]);
-      let itbi2 = parseCurrency(row[9]) || itbi1;
+      let itbi2 = ehZeroExplicito(row[9]) ? 0 : (parseCurrency(row[9]) || itbi1);
 
       // Garantia de isolamento das taxas de ITBI / Registro (nunca embutir preço de apartamento)
       if (preco > 50000 && itbi1 > preco) {
@@ -332,7 +333,7 @@ export const imoveisService = {
       preco_tabela: parseCurrency(u.preco_tabela),
       avaliacao_bancaria: parseCurrency(u.avaliacao_bancaria),
       itbi_primeiro_imovel: parseCurrency(u.itbi_primeiro_imovel !== undefined && u.itbi_primeiro_imovel !== null ? u.itbi_primeiro_imovel : u.itbi_total),
-      itbi_segundo_imovel: parseCurrency(u.itbi_segundo_imovel !== undefined && u.itbi_segundo_imovel !== null ? u.itbi_segundo_imovel : u.itbi_total),
+      itbi_segundo_imovel: parseCurrency(u.itbi_segundo_imovel ?? u.itbi_total ?? u.itbi_primeiro_imovel),
       itbi_total: parseCurrency(u.itbi_segundo_imovel !== undefined && u.itbi_segundo_imovel !== null ? u.itbi_segundo_imovel : u.itbi_total)
     }));
   },
