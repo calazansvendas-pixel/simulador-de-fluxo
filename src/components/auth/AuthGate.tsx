@@ -21,12 +21,12 @@ const CarregandoTela: React.FC = () => (
 );
 
 export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
-  const { session, perfil, carregandoSessao, carregandoPerfil, sair } = useAuth();
+  const { session, perfil, carregandoSessao, carregandoPerfil, cadastrando, sair } = useAuth();
   const [tela, setTela] = useState<'login' | 'cadastro'>('login');
 
   if (carregandoSessao) return <CarregandoTela />;
 
-  if (!session) {
+  if (!session || cadastrando) {
     return tela === 'login'
       ? <LoginView onSwitchToCadastro={() => setTela('cadastro')} />
       : <CadastroView onSwitchToLogin={() => setTela('login')} />;

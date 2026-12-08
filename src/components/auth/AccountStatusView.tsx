@@ -25,7 +25,7 @@ const CONTEUDO: Record<AccountStatusViewProps['status'], { icon: React.ReactNode
   'sem-perfil': {
     icon: <HelpCircle className="w-6 h-6" />,
     titulo: 'Não encontramos seu cadastro',
-    texto: 'Sua conta existe, mas não achamos um cadastro associado a ela. Fale com o administrador para verificar.',
+    texto: 'Sua conta existe, mas não achamos um cadastro associado a ela. Saia e refaça o cadastro com o mesmo e-mail e senha para concluir, ou fale com o administrador.',
     corFundo: 'bg-rose-50',
     corTexto: 'text-rose-500'
   }

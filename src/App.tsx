@@ -7,6 +7,15 @@ import { tabelaSemUnidades } from './utils/unidadesDoBanco';
 import { ensureProductConditions, getConditionKind, ConditionKind } from './utils/calculations';
 import { getTodayLocalISO, addMonthsLocalISO } from './utils/formatters';
 import { hojeEmSaoPaulo } from './utils/validadeSimulacao';
+import {
+  EstadoDosLiberados,
+  filtrarProdutosLiberados,
+  bloqueioDaReabertura,
+  AVISO_LIBERADOS_CARREGANDO,
+  AVISO_LIBERADOS_FALHA
+} from './utils/empreendimentosLiberados';
+import { lerPoliticaDoBanco, situacaoDaPolitica, gravacaoDaPolitica, semMarcaDePoliticaSalva, AVISOS_DA_POLITICA } from './utils/politicaDoEmpreendimento';
+import { AvisoDeBloqueio } from './components/AvisoDeBloqueio';
 import { TELAS_APP } from './config/telasApp';
 
 import { Header } from './components/Header';
@@ -63,16 +72,31 @@ export default function App({ perfil, onSair }: AppProps) {
   // Condição" do Simulador (ver SimulatorView.tsx), não o menu lateral.
   const condicoesLiberadas = ehAdministrador ? undefined : perfil.condicoesLiberadas;
 
-  // Empreendimentos que este usuário pode ver/usar nas simulações, resolvidos ao
-  // vivo pela hierarquia (ver empreendimentos_liberados_efetivos em authService.ts).
-  // `null` = sem restrição (default seguro, inclusive enquanto a consulta ainda
-  // não voltou). Buscado uma vez por sessão, logo após o login — o Administrador
-  // nunca é filtrado, mesma regra já aplicada às telas liberadas acima.
-  const [empreendimentosLiberados, setEmpreendimentosLiberados] = useState<string[] | null>(null);
+  // Empreendimentos que este usuário pode ver/usar nas simulações, resolvidos pela
+  // hierarquia (ver utils/empreendimentosLiberados.ts). Enquanto a consulta não for
+  // confirmada pelo servidor, nenhum é liberado. Buscado após o login (e de novo em
+  // "Tentar novamente") — o Administrador nunca é filtrado, como nas telas liberadas.
+  const [estadoLiberados, setEstadoLiberados] = useState<EstadoDosLiberados>(
+    ehAdministrador ? { status: 'ok', ids: null } : { status: 'carregando' }
+  );
+  const [tentativaLiberados, setTentativaLiberados] = useState<number>(0);
+  const recarregarLiberados = () => setTentativaLiberados(n => n + 1);
   React.useEffect(() => {
-    if (ehAdministrador) return;
-    authService.empreendimentosLiberadosEfetivos(perfil.id).then(setEmpreendimentosLiberados);
-  }, [perfil.id, ehAdministrador]);
+    if (ehAdministrador) {
+      setEstadoLiberados({ status: 'ok', ids: null });
+      return;
+    }
+    let atual = true;
+    setEstadoLiberados({ status: 'carregando' });
+    authService.empreendimentosLiberadosEfetivos(perfil.id).then(
+      ids => { if (atual) setEstadoLiberados({ status: 'ok', ids }); },
+      erro => {
+        console.warn('Falha ao conferir os empreendimentos liberados:', erro);
+        if (atual) setEstadoLiberados({ status: 'falha' });
+      }
+    );
+    return () => { atual = false; };
+  }, [perfil.id, ehAdministrador, tentativaLiberados]);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
     if (telasLiberadas && telasLiberadas.length > 0 && !telasLiberadas.includes('simulator')) {
@@ -108,7 +132,7 @@ export default function App({ perfil, onSair }: AppProps) {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((p: Product) => {
+          return parsed.map(semMarcaDePoliticaSalva).map((p: Product) => {
             if (p.id === AMORAS_LEGACY_ID) {
               migratedAmorasRef.current = true;
               return { ...p, id: AMORAS_ID };
@@ -145,7 +169,10 @@ export default function App({ perfil, onSair }: AppProps) {
         if (dbEmps && Array.isArray(dbEmps) && dbEmps.length > 0 && 'nome' in dbEmps[0]) {
           // Para cada empreendimento, busca as unidades mais recentes no Firestore
           const updatedFromDb = await Promise.all(dbEmps.map(async (dbEmp: any) => {
-            const existing = productsRef.current.find(p => p.id === dbEmp.id) || INITIAL_PRODUCTS.find(p => p.id === dbEmp.id) || INITIAL_PRODUCTS[0];
+            // Empreendimento desconhecido neste navegador começa em branco (nunca com os dados de outro).
+            const existing: Product = productsRef.current.find(p => p.id === dbEmp.id)
+              || INITIAL_PRODUCTS.find(p => p.id === dbEmp.id)
+              || { id: dbEmp.id, name: dbEmp.nome, isFeatured: false, conditions: [], tableInfo: tabelaSemUnidades() };
 
             let currentTableInfo = existing.tableInfo;
             try {
@@ -178,9 +205,7 @@ export default function App({ perfil, onSair }: AppProps) {
             // Firestore quando já foram sincronizados por algum usuário — assim todo
             // mundo que abre o link vê a mesma política, em vez de cada navegador
             // ficar com a sua própria cópia local desatualizada.
-            const dbConditions = Array.isArray(dbEmp.conditions) && dbEmp.conditions.length > 0
-              ? dbEmp.conditions
-              : undefined;
+            const politica = lerPoliticaDoBanco(dbEmp);
 
             return {
               ...existing,
@@ -189,7 +214,8 @@ export default function App({ perfil, onSair }: AppProps) {
               deliveryDatePhase1: dbEmp.delivery_date_phase1 || existing.deliveryDatePhase1,
               deliveryDatePhase2: dbEmp.delivery_date_phase2 || existing.deliveryDatePhase2,
               isFeatured: dbEmp.is_featured !== undefined && dbEmp.is_featured !== null ? dbEmp.is_featured : existing.isFeatured,
-              conditions: dbConditions || existing.conditions,
+              conditions: politica.conditions,
+              politicaSalva: politica.politicaSalva,
               // null no banco = data limite apagada; campo ausente = nunca foi cadastrada.
               dataLimiteValidade: dbEmp.data_limite_validade !== undefined ? (dbEmp.data_limite_validade || '') : existing.dataLimiteValidade,
               tableInfo: currentTableInfo
@@ -288,11 +314,10 @@ export default function App({ perfil, onSair }: AppProps) {
   // no Simulador e nos seletores de empreendimento das fichas de análise. Telas
   // de gestão (Políticas & Empreendimentos, Importar Tabela, Painel do Administrador)
   // continuam recebendo `products` (a lista completa), sem esse filtro.
-  const produtosLiberados = React.useMemo(() => {
-    if (ehAdministrador || empreendimentosLiberados === null) return products;
-    const idsLiberados = new Set(empreendimentosLiberados);
-    return products.filter(p => idsLiberados.has(p.id));
-  }, [products, empreendimentosLiberados, ehAdministrador]);
+  const produtosLiberados = React.useMemo(
+    () => filtrarProdutosLiberados(products, estadoLiberados, ehAdministrador),
+    [products, estadoLiberados, ehAdministrador]
+  );
 
   // Keep activeAnalysisProduct and activeAnalysisCondition in sync with products state
   React.useEffect(() => {
@@ -440,6 +465,23 @@ export default function App({ perfil, onSair }: AppProps) {
   // do cliente, prontos para ajuste.
   const handleEditSimulation = (sim: SavedSimulationRecord) => {
     const dados = sim.dados || {};
+    if (estadoLiberados.status !== 'ok') {
+      showToast(estadoLiberados.status === 'falha' ? AVISO_LIBERADOS_FALHA : AVISO_LIBERADOS_CARREGANDO);
+      return;
+    }
+    const alvo = products.find(p => p.id === (dados.empreendimento_id || sim.empreendimento_id));
+    if (alvo) {
+      const bloqueio = bloqueioDaReabertura(alvo, estadoLiberados, ehAdministrador);
+      if (bloqueio) {
+        showToast(bloqueio);
+        return;
+      }
+      const situacao = situacaoDaPolitica(alvo.politicaSalva, tabelasCarregadas);
+      if (situacao !== 'ok') {
+        showToast(`${AVISOS_DA_POLITICA[situacao].titulo}: ${alvo.name}.`);
+        return;
+      }
+    }
     // Hidratação completa: o snapshot da negociação (Ato, ITBI, descontos, à vista, séries, overrides do
     // Parcelamento Morar...) vai para a ficha, que o aplica depois de montar torre/unidade/condição. Registro
     // de outro usuário (ex.: gerente abrindo a simulação da equipe) não é atualizado pelo auto-save: salva como novo.
@@ -617,7 +659,11 @@ export default function App({ perfil, onSair }: AppProps) {
   };
 
   // POLICIES VIEW ACTIONS
-  const handleSaveProductPolicy = (updatedProduct: Product) => {
+  // Empreendimentos cuja política acabou de ser publicada: uma gravação automática feita antes da
+  // confirmação do servidor não pode voltar a marcá-los como rascunho.
+  const politicasPublicadasRef = React.useRef(new Set<string>());
+
+  const handleSaveProductPolicy = (updatedProduct: Product, salvarExplicito = false) => {
     setProducts(prev => prev.map(p => {
       if (p.id === updatedProduct.id) {
         return updatedProduct;
@@ -640,15 +686,33 @@ export default function App({ perfil, onSair }: AppProps) {
 
     // Sincroniza a política de crédito com o Firestore, para que fique valendo para
     // todos os usuários que abrirem o app (e não só no navegador de quem editou).
-    imoveisService.sincronizarEmpreendimento({
-      id: updatedProduct.id,
+    const id = updatedProduct.id;
+    const publicadas = politicasPublicadasRef.current;
+    const gravacao = gravacaoDaPolitica(publicadas.has(id) ? true : updatedProduct.politicaSalva, salvarExplicito);
+    if (!gravacao.gravar) return;
+    if (salvarExplicito) publicadas.add(id);
+
+    const gravando = imoveisService.sincronizarEmpreendimento({
+      id,
       nome: updatedProduct.name,
       delivery_date_phase1: updatedProduct.deliveryDatePhase1 || updatedProduct.deliveryDate,
       delivery_date_phase2: updatedProduct.deliveryDatePhase2,
       conditions: updatedProduct.conditions,
+      politica_pendente: gravacao.politica_pendente,
       is_featured: updatedProduct.isFeatured || false,
       data_limite_validade: updatedProduct.dataLimiteValidade
-    }).catch(e => console.warn('Aviso ao sincronizar política de crédito no Firestore:', e));
+    });
+    gravando.then(resultado => {
+      if (!salvarExplicito) return;
+      if (resultado.success) {
+        // Só libera o simulador depois de o banco confirmar a gravação.
+        setProducts(prev => prev.map(p => p.id === id ? { ...p, politicaSalva: true } : p));
+      } else {
+        publicadas.delete(id);
+      }
+    });
+    // Quem avisa o usuário é a tela de Políticas (um aviso só).
+    return gravando;
   };
 
   const handleDeleteProduct = async (productId: string) => {
@@ -657,19 +721,16 @@ export default function App({ perfil, onSair }: AppProps) {
       return;
     }
 
-    // Exclui no Firestore primeiro — sem isso, o registro continuaria no banco e
-    // poderia "voltar" na próxima sincronização de outro navegador/usuário.
-    try {
-      const result = await imoveisService.excluirEmpreendimento(productId);
-      if (!result.success) {
-        console.warn('Aviso ao excluir empreendimento no Firestore:', result.error);
-      }
-    } catch (e) {
-      console.warn('Aviso ao excluir empreendimento no Firestore:', e);
+    // Só sai da tela depois que o banco confirmar a exclusão.
+    const resultado = await imoveisService.excluirEmpreendimento(productId);
+    if (!resultado.success) {
+      showToast(`Não foi possível excluir o empreendimento: ${resultado.error}`);
+      window.dispatchEvent(new CustomEvent('tabela_atualizada')); // mostra o que de fato ficou no banco
+      return;
     }
 
-    const remaining = products.filter(p => p.id !== productId);
-    setProducts(remaining);
+    const remaining = productsRef.current.filter(p => p.id !== productId);
+    setProducts(prev => prev.filter(p => p.id !== productId));
     setActivePolicyProductId(remaining[0].id);
     setActiveImportProductId(remaining[0].id);
     showToast("Empreendimento removido com sucesso!");
@@ -694,11 +755,11 @@ export default function App({ perfil, onSair }: AppProps) {
       return;
     }
 
-    // Exclui unidades no Firestore em segundo plano
-    try {
-      await imoveisService.limparUnidadesEmpreendimento(productId);
-    } catch (e) {
-      console.warn('Aviso ao excluir unidades no Firestore:', e);
+    const resultado = await imoveisService.limparUnidadesEmpreendimento(productId);
+    if (!resultado.success) {
+      showToast(`Não foi possível excluir a tabela de ${prod.name}: ${resultado.error}`);
+      window.dispatchEvent(new CustomEvent('tabela_atualizada'));
+      return;
     }
 
     setProducts(prev => prev.map(p => {
@@ -716,7 +777,7 @@ export default function App({ perfil, onSair }: AppProps) {
   };
 
   const handleSaveNewProduct = (newProd: Product) => {
-    setProducts(prev => [...prev, newProd]);
+    setProducts(prev => [...prev, { ...newProd, politicaSalva: false }]);
     setActivePolicyProductId(newProd.id);
     setActiveImportProductId(newProd.id);
     setIsNewProductModalOpen(false);
@@ -731,9 +792,45 @@ export default function App({ perfil, onSair }: AppProps) {
       delivery_date_phase1: newProd.deliveryDatePhase1 || newProd.deliveryDate,
       delivery_date_phase2: newProd.deliveryDatePhase2,
       conditions: newProd.conditions,
+      politica_pendente: true,
       is_featured: newProd.isFeatured || false
     }).catch(e => console.warn('Aviso ao sincronizar novo empreendimento no Firestore:', e));
   };
+
+  // Trava das fichas de cálculo: sem a lista de liberados confirmada ou sem política salva no
+  // empreendimento em uso, a ficha nem é montada (nada é calculado nem salvo no histórico).
+  const bloqueioDaFicha = (() => {
+    if (!isTelaCalculo) return null;
+    if (estadoLiberados.status !== 'ok') {
+      const falhou = estadoLiberados.status === 'falha';
+      return (
+        <AvisoDeBloqueio
+          titulo={falhou ? 'Empreendimentos não confirmados' : 'Carregando'}
+          texto={falhou ? AVISO_LIBERADOS_FALHA : AVISO_LIBERADOS_CARREGANDO}
+          onTentarNovamente={falhou ? recarregarLiberados : undefined}
+          onVoltar={handleVoltarAoSimulador}
+        />
+      );
+    }
+    const emUso = activeAnalysisProduct
+      ? products.find(p => p.id === activeAnalysisProduct.id) || activeAnalysisProduct
+      : produtosLiberados[0];
+    if (!emUso) return null;
+    const situacao = situacaoDaPolitica(emUso.politicaSalva, tabelasCarregadas);
+    if (situacao === 'ok') return null;
+    return (
+      <AvisoDeBloqueio
+        titulo={`${AVISOS_DA_POLITICA[situacao].titulo} — ${emUso.name}`}
+        texto={AVISOS_DA_POLITICA[situacao].texto}
+        onTentarNovamente={situacao === 'nao-confirmada' ? () => window.dispatchEvent(new CustomEvent('tabela_atualizada')) : undefined}
+        onAbrirPoliticas={situacao === 'sem-politica' && perfil.canEditPolicies ? () => {
+          setActivePolicyProductId(emUso.id);
+          setActiveTab('policies');
+        } : undefined}
+        onVoltar={handleVoltarAoSimulador}
+      />
+    );
+  })();
 
   return (
     <div className="min-h-screen flex flex-col text-slate-900 bg-slate-50 font-sans">
@@ -788,11 +885,16 @@ export default function App({ perfil, onSair }: AppProps) {
               onResetAll={handleResetAll}
               condicoesLiberadas={condicoesLiberadas}
               podeEditarPoliticas={perfil.canEditPolicies}
+              statusLiberados={estadoLiberados.status}
+              onRecarregarLiberados={recarregarLiberados}
+              politicasCarregadas={tabelasCarregadas}
             />
           )}
 
+          {bloqueioDaFicha}
+
           <Suspense fallback={<ViewLoadingFallback />}>
-          {activeTab === 'details' && (
+          {activeTab === 'details' && !bloqueioDaFicha && (
             <DetailsView
               reinicioSimulacao={reinicioSimulacao}
               product={activeAnalysisProduct}
@@ -827,7 +929,7 @@ export default function App({ perfil, onSair }: AppProps) {
             />
           )}
 
-          {activeTab === 'ficha-morar' && (
+          {activeTab === 'ficha-morar' && !bloqueioDaFicha && (
             <FichaMorar
               reinicioSimulacao={reinicioSimulacao}
               product={activeAnalysisProduct}

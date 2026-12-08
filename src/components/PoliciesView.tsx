@@ -17,11 +17,14 @@ import {
   Coins,
   CalendarClock,
   AlertTriangle,
-  Percent
+  Percent,
+  Loader2
 } from 'lucide-react';
+import { salvarPoliticaComAviso } from '../utils/politicaDoEmpreendimento';
 import { MiniSwitch } from './MiniSwitch';
 import { CartaNaMangaRegra, CommercialCondition, DescontoConstrutoraRegra, Product, SelectedUnit, SimulationData } from '../types';
 import { formatCurrency, parseCurrency } from '../utils/formatters';
+import { isentoNoSegundoImovel } from '../utils/colunasDaTabela';
 import { calculatePresentValue, ensureProductConditions, calculatePolicyRiskValues, decomposeMorarMonths, getConditionKind, ConditionKind, chaveTorreTipologia, semRegrasDoProduto, limparRegrasLegadasDaFase2 } from '../utils/calculations';
 
 // Par "condição base -> condição com Comissão Apartada" dentro do mesmo
@@ -49,7 +52,9 @@ interface PoliciesViewProps {
   products: Product[];
   activeProductId: string;
   onSelectProduct: (productId: string) => void;
-  onSaveProductPolicy: (updatedProduct: Product) => void;
+  // `salvarExplicito` = botão "Salvar Alterações" (é o que libera o simulador para um empreendimento sem política).
+  // Devolve a gravação em andamento, para a tela só avisar sucesso depois da confirmação do banco.
+  onSaveProductPolicy: (updatedProduct: Product, salvarExplicito?: boolean) => Promise<{ success: boolean; error?: string }> | void;
   onDeleteProduct: (productId: string) => void;
   onOpenNewProductModal: () => void;
   onShowToast: (message: string) => void;
@@ -120,7 +125,8 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
   // chega ao App, nem as automáticas (trocar de condição/fase salva o formulário
   // anterior). Os campos também ficam desabilitados via <fieldset disabled>.
   const somenteLeitura = !podeEditar;
-  const onSaveProductPolicy: typeof onSaveProductPolicyProp = (p) => { if (!somenteLeitura) onSaveProductPolicyProp(p); };
+  const onSaveProductPolicy: typeof onSaveProductPolicyProp = (p, explicito) => { if (!somenteLeitura) return onSaveProductPolicyProp(p, explicito); };
+  const [salvando, setSalvando] = useState<boolean>(false);
   const onDeleteProduct: typeof onDeleteProductProp = (id) => { if (!somenteLeitura) onDeleteProductProp(id); };
   const onOpenNewProductModal: typeof onOpenNewProductModalProp = () => { if (!somenteLeitura) onOpenNewProductModalProp(); };
   const activeProd = products.find(p => p.id === activeProductId) || products[0];
@@ -495,6 +501,8 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
 
   // Modal State for New Commercial Condition
   const [isNewConditionModalOpen, setIsNewConditionModalOpen] = useState<boolean>(false);
+  // Empreendimento aguardando a confirmação de exclusão (o botão "Excluir" nunca apaga direto).
+  const [exclusaoPendente, setExclusaoPendente] = useState<{ id: string; name: string } | null>(null);
   const [newConditionName, setNewConditionName] = useState<string>('');
   const newCondInputRef = useRef<HTMLInputElement>(null);
 
@@ -1044,7 +1052,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
   };
 
   const handleSavePolicy = () => {
-    if (somenteLeitura || !prodWithConds) return;
+    if (somenteLeitura || !prodWithConds || salvando) return;
     if (!productName.trim()) {
       onShowToast("O nome do empreendimento é obrigatório.");
       return;
@@ -1224,8 +1232,10 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
       conditions: updatedConditions
     };
 
-    onSaveProductPolicy(updatedProd);
-    onShowToast("✓ Alterações salvas com sucesso!");
+    const gravacao = onSaveProductPolicy(updatedProd, true);
+    if (!gravacao) return;
+    setSalvando(true);
+    salvarPoliticaComAviso(gravacao, onShowToast).finally(() => setSalvando(false));
   };
 
   // CALCULATIONS FOR DISPLAY CARDS
@@ -1250,7 +1260,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
       if (matchingRow[7] !== undefined) propertyPrice = parseCurrency(matchingRow[7]);
       const itbi1 = matchingRow[8] !== undefined ? parseCurrency(matchingRow[8]) : 0;
       const itbi2 = matchingRow[9] !== undefined ? parseCurrency(matchingRow[9]) : 0;
-      propertyITBI = (isFirstHome ?? true) ? (itbi1 || itbi2) : (itbi2 || itbi1);
+      propertyITBI = (isFirstHome ?? true) ? (itbi1 || itbi2) : isentoNoSegundoImovel(matchingRow[8], matchingRow[9]) ? 0 : (itbi2 || itbi1);
     }
   }
 
@@ -1502,7 +1512,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
             </span>
             {!somenteLeitura && (
             <button
-              onClick={() => onDeleteProduct(activeProductId)}
+              onClick={() => activeProd && setExclusaoPendente({ id: activeProd.id, name: activeProd.name })}
               type="button"
               className="text-xs text-rose-600 hover:text-rose-700 font-semibold flex items-center gap-1 bg-rose-50 px-3 py-2 rounded-xl border border-rose-100 transition-all shrink-0 cursor-pointer"
             >
@@ -1512,6 +1522,16 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
             )}
           </div>
         </div>
+
+        {activeProd && activeProd.politicaSalva === false && (
+          <div role="alert" className="text-xs rounded-xl border border-amber-300 bg-amber-50 text-amber-900 p-3.5">
+            <strong className="block font-bold">Este empreendimento ainda não tem política comercial salva</strong>
+            <span className="font-medium">
+              O simulador fica bloqueado até você clicar em "Salvar Alterações". Os valores abaixo são um modelo padrão:
+              confira cada condição comercial antes de salvar.
+            </span>
+          </div>
+        )}
 
         {/* FORMULÁRIO DE EDIÇÃO DO EMPREENDIMENTO */}
         <div className="space-y-5 text-xs pt-1">
@@ -3461,10 +3481,11 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
               <button
                 onClick={handleSavePolicy}
                 type="button"
-                className="px-5 py-2.5 bg-morar-600 hover:bg-morar-700 text-white font-semibold rounded-xl text-xs shadow-xs transition-all flex items-center gap-2 cursor-pointer"
+                disabled={salvando}
+                className="px-5 py-2.5 bg-morar-600 hover:bg-morar-700 text-white font-semibold rounded-xl text-xs shadow-xs transition-all flex items-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
               >
-                <Save className="w-4 h-4" />
-                <span>Salvar Alterações</span>
+                {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                <span>{salvando ? 'Salvando...' : 'Salvar Alterações'}</span>
               </button>
             </div>
           )}
@@ -3539,6 +3560,52 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* CONFIRMAÇÃO OBRIGATÓRIA DA EXCLUSÃO DO EMPREENDIMENTO */}
+      {exclusaoPendente && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="titulo-excluir-empreendimento"
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setExclusaoPendente(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setExclusaoPendente(null);
+          }}
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <h3 id="titulo-excluir-empreendimento" className="text-base font-bold text-slate-900">
+              Excluir o empreendimento "{exclusaoPendente.name}"?
+            </h3>
+            <p className="text-xs font-medium text-slate-600">
+              A ação é <strong className="text-rose-700">irreversível no banco de dados</strong>: o empreendimento, a política
+              comercial, as unidades e as tabelas arquivadas são apagados para todos os usuários.
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setExclusaoPendente(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteProduct(exclusaoPendente.id);
+                  setExclusaoPendente(null);
+                }}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-xs cursor-pointer"
+              >
+                Excluir definitivamente
+              </button>
+            </div>
           </div>
         </div>
       )}

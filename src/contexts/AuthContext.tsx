@@ -11,6 +11,8 @@ interface AuthContextValue {
   perfil: PerfilUsuario | null;
   carregandoSessao: boolean;
   carregandoPerfil: boolean;
+  /** true enquanto um cadastro está sendo gravado (a conta já logou, mas o formulário fica na tela). */
+  cadastrando: boolean;
   entrar: (email: string, senha: string) => Promise<{ success: boolean; error?: string }>;
   cadastrar: (dados: DadosCadastro) => Promise<{ success: boolean; error?: string }>;
   sair: () => Promise<void>;
@@ -23,6 +25,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [session, setSession] = useState<User | null | undefined>(undefined);
   const [perfil, setPerfil] = useState<PerfilUsuario | null>(null);
   const [carregandoPerfil, setCarregandoPerfil] = useState<boolean>(false);
+  const [cadastrando, setCadastrando] = useState<boolean>(false);
   const userIdRef = useRef<string | null>(null);
 
   const carregarPerfil = useCallback(async (userId: string) => {
@@ -56,7 +59,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const cadastrar = useCallback(async (dados: DadosCadastro) => {
-    return authService.cadastrar(dados);
+    setCadastrando(true);
+    try {
+      return await authService.cadastrar(dados);
+    } finally {
+      setCadastrando(false);
+    }
   }, []);
 
   const sair = useCallback(async () => {
@@ -75,6 +83,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         perfil,
         carregandoSessao: session === undefined,
         carregandoPerfil,
+        cadastrando,
         entrar,
         cadastrar,
         sair,

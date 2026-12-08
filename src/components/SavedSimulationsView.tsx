@@ -4,6 +4,8 @@ import { Eye, Pencil, Trash2, X, RefreshCw, ClipboardList, AlertTriangle, Buildi
 import { formatCurrency, parseCurrency, formatForEdit } from '../utils/formatters';
 import { imoveisService } from '../services/imoveisService';
 import { authService, MembroEquipeEditavel } from '../services/authService';
+import { ErroDeLista } from './ErroDeLista';
+import { mensagemDaExclusaoEmLote } from '../utils/gravacaoEmLote';
 import { CARGOS, TELAS_APP } from '../config/telasApp';
 import { Cargo, Product } from '../types';
 
@@ -168,6 +170,7 @@ export const SavedSimulationsView: React.FC<SavedSimulationsViewProps> = ({ onEd
   const [equipeAberta, setEquipeAberta] = useState(false);
   const [equipe, setEquipe] = useState<MembroEquipeEditavel[]>([]);
   const [carregandoEquipe, setCarregandoEquipe] = useState(false);
+  const [erroEquipe, setErroEquipe] = useState<string | null>(null);
   const [membroEditando, setMembroEditando] = useState<MembroEquipeEditavel | null>(null);
   const [salvandoMembro, setSalvandoMembro] = useState(false);
   const [emNome, setEmNome] = useState('');
@@ -185,11 +188,9 @@ export const SavedSimulationsView: React.FC<SavedSimulationsViewProps> = ({ onEd
     if (!podeEditarEquipe) return;
     setCarregandoEquipe(true);
     const res = await authService.listarEquipeParaEdicao(usuarioId);
-    setEquipe(res.dados);
+    if (!res.error) setEquipe(res.dados);
+    setErroEquipe(res.error || null);
     setCarregandoEquipe(false);
-    if (res.error) {
-      onShowToast(`Não foi possível carregar a equipe: ${res.error}`);
-    }
   };
 
   useEffect(() => {
@@ -375,21 +376,14 @@ export const SavedSimulationsView: React.FC<SavedSimulationsViewProps> = ({ onEd
     const ids = Array.from<string>(selecionadas);
     if (ids.length === 0) return;
     setExcluindoLote(true);
-    const res = await imoveisService.excluirSimulacoesEmLote(ids);
+    const { excluidos, falhas } = await imoveisService.excluirSimulacoesEmLote(ids);
     setExcluindoLote(false);
     setConfirmarExclusaoLote(false);
-    if (res.success) {
-      const excluidas = res.excluidas ?? 0;
-      setSimulations(prev => prev.filter(s => !selecionadas.has(s.id)));
-      setSelecionadas(new Set());
-      onShowToast(
-        excluidas < ids.length
-          ? `${excluidas} de ${ids.length} simulações excluídas — as demais não puderam ser removidas (sem permissão).`
-          : `${excluidas} simulaç${excluidas === 1 ? 'ão excluída' : 'ões excluídas'} com sucesso.`
-      );
-    } else {
-      onShowToast(`Erro ao excluir simulações: ${res.error || 'erro desconhecido'}`);
-    }
+    // Sai da lista só o que o banco confirmou; o que falhou continua visível e selecionado.
+    const removidos = new Set(excluidos);
+    setSimulations(prev => prev.filter(s => !removidos.has(s.id)));
+    setSelecionadas(new Set(falhas));
+    onShowToast(mensagemDaExclusaoEmLote(excluidos.length, falhas.length));
   };
 
   return (
@@ -449,10 +443,13 @@ export const SavedSimulationsView: React.FC<SavedSimulationsViewProps> = ({ onEd
               Selecione um corretor da sua equipe para corrigir os campos do cadastro que o Administrador autorizou você a editar.
             </p>
           </div>
+          {erroEquipe && !carregandoEquipe && (
+            <ErroDeLista mensagem={`Não foi possível carregar a equipe: ${erroEquipe}`} onTentarNovamente={carregarEquipe} />
+          )}
           {carregandoEquipe ? (
             <div className="py-6 text-center text-xs text-slate-400">Carregando equipe...</div>
           ) : equipe.length === 0 ? (
-            <div className="py-6 text-center text-xs text-slate-400">Nenhum corretor abaixo de você na hierarquia ainda.</div>
+            erroEquipe ? null : <div className="py-6 text-center text-xs text-slate-400">Nenhum corretor abaixo de você na hierarquia ainda.</div>
           ) : (
             <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
               {equipe.map(m => (

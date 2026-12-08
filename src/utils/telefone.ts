@@ -17,11 +17,17 @@ export function formatarTelefoneBR(valor: unknown): string {
 /**
  * Máscara de digitação do telefone brasileiro: "(XX) XXXX-XXXX" (fixo, 10 dígitos) ou "(XX) XXXXX-XXXX"
  * (celular, 11 dígitos). Aceita texto parcial enquanto o usuário digita e ignora o que passar de 11 dígitos.
- * Só remove o "55" do país quando o texto começa com "+55" (número colado); nos demais casos, passe antes
- * por formatarTelefoneBR.
+ * Remove o "55" do país de número colado: com "+55", ou sem o "+" quando sobra um telefone válido depois
+ * dele (12 ou 13 dígitos). Texto que começa com "(" é digitação no campo mascarado: ali o 55 é o DDD.
  */
 export function mascararTelefoneBR(valor: unknown): string {
-  const d = String(valor ?? '').replace(/^\s*\+55/, '').replace(/\D/g, '').slice(0, 11);
+  const texto = String(valor ?? '').replace(/^\s*\+55/, '');
+  let digitos = texto.replace(/\D/g, '');
+  const colado = !texto.trimStart().startsWith('(');
+  if (colado && (digitos.length === 12 || digitos.length === 13) && digitos.startsWith('55') && telefoneBRValido(digitos.slice(2))) {
+    digitos = digitos.slice(2);
+  }
+  const d = digitos.slice(0, 11);
   if (!d) return '';
   if (d.length <= 2) return `(${d}`;
   if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;

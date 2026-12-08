@@ -1,10 +1,11 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useSyncExternalStore } from 'react';
 import { FileCheck, CheckCircle, AlertCircle, Trash2, CalendarClock, UploadCloud, Search, XCircle, Table as TableIcon, CheckCircle2, AlertTriangle, Loader2, Archive, ChevronDown, ChevronUp } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Product, TableInfo } from '../types';
-import { COLUMN_DEFINITIONS, formatCurrency, formatArea, parseCurrency, isTabelaVencida, formatDateBr } from '../utils/formatters';
+import { COLUMN_DEFINITIONS, formatCurrency, formatArea, parseCurrency, isTabelaVencida, isTabelaFutura, formatDateBr } from '../utils/formatters';
 import { imoveisService } from '../services/imoveisService';
-import { identificarColunas, lerLinhasDaTabela, avisoDeBloqueio } from '../utils/colunasDaTabela';
+import { interpretarTabela, receberPlanilha, type LeituraDaPlanilha, type PreviaDaTabela } from '../utils/envioDaPlanilha';
+import { travaDaImportacao } from '../utils/travaDeGravacao';
 
 interface ImportTableViewProps {
   products: Product[];
@@ -17,13 +18,6 @@ interface ImportTableViewProps {
   // vigente já passou da validade (não a data real do dispositivo).
   currentDate: string;
 }
-
-// Rejeita se a promessa não resolver no prazo (ex.: commit do Firestore preso sem rede).
-const comTimeout = <T,>(p: Promise<T>, ms: number, mensagem: string): Promise<T> =>
-  new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(mensagem)), ms);
-    p.then(v => { clearTimeout(t); resolve(v); }, e => { clearTimeout(t); reject(e); });
-  });
 
 // Helper to get first and last day of current month in YYYY-MM-DD format
 const getCurrentMonthDates = () => {
@@ -57,6 +51,7 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
   // vez de agir sobre dados de outro empreendimento.
   const activeProd = products.find(p => p.id === activeImportProductId);
   const tabelaVencida = Boolean(activeProd?.tableInfo?.active) && isTabelaVencida(activeProd?.tableInfo?.validTo, currentDate);
+  const tabelaFutura = Boolean(activeProd?.tableInfo?.active) && isTabelaFutura(activeProd?.tableInfo?.validFrom, currentDate);
 
   const currentMonthDefaults = getCurrentMonthDates();
 
@@ -70,15 +65,13 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
   const [lookupTorre, setLookupTorre] = useState<string>('');
   const [lookupUnidade, setLookupUnidade] = useState<string>('');
 
-  const [tempParsedData, setTempParsedData] = useState<{
-    headers: string[];
-    rows: (string | number)[][];
-    fileName: string;
-  } | null>(null);
+  const [tempParsedData, setTempParsedData] = useState<PreviaDaTabela | null>(null);
+  const envioRef = useRef(0); // descarta a leitura atrasada de um arquivo anterior
 
   const [erroImportacao, setErroImportacao] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const [savingMsg, setSavingMsg] = useState('');
+  // O estado "salvando" vem da trava, que sobrevive a sair desta tela e voltar.
+  const savingMsg = useSyncExternalStore(travaDaImportacao.assinar, travaDaImportacao.mensagem, travaDaImportacao.mensagem);
+  const isSaving = savingMsg !== null;
 
   // Tabelas de vendas arquivadas (versões antigas substituídas) do empreendimento
   // selecionado — ver "Tabelas Arquivadas" mais abaixo.
@@ -136,6 +129,7 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
       const monthDefaults = getCurrentMonthDates();
       setValidFrom(activeProd.tableInfo?.validFrom || monthDefaults.validFrom);
       setValidTo(activeProd.tableInfo?.validTo || monthDefaults.validTo);
+      envioRef.current++;
       setTempParsedData(null);
       setErroImportacao(null);
       setLookupTorre('');
@@ -146,18 +140,12 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
 
   const hasTable = activeProd?.tableInfo && activeProd.tableInfo.active;
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || !e.target.files[0]) return;
-    const file = e.target.files[0];
-    setErroImportacao(null);
-
+  const lerArquivo = (file: File) => new Promise<LeituraDaPlanilha>((resolve, reject) => {
     const reader = new FileReader();
+    reader.onerror = () => reject(reader.error);
     reader.onload = (evt) => {
       try {
-        const data = evt.target?.result;
-        if (!data) return;
-
-        const workbook = XLSX.read(data, { type: 'binary' });
+        const workbook = XLSX.read(evt.target?.result, { type: 'binary' });
 
         // Target sheet "Estudo (Status)" or fallback
         let targetSheetName = workbook.SheetNames.find(
@@ -175,74 +163,31 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
 
         const worksheet = workbook.Sheets[targetSheetName];
         const jsonData = XLSX.utils.sheet_to_json<(string | number)[]>(worksheet, { header: 1, defval: '' });
-
-        if (!jsonData || jsonData.length === 0) {
-          onShowToast("A aba da planilha está vazia.");
-          return;
-        }
-
-        // Colunas identificadas pelo nome do cabeçalho (ver utils/colunasDaTabela.ts).
-        const { linhaCabecalho: headerRowIndex, colunas: colIndices, reconhecidas } = identificarColunas(jsonData);
-
-        // Exige um mínimo de colunas reconhecidas pelo nome para confiar no cabeçalho detectado
-        if (headerRowIndex === -1 || reconhecidas < 5) {
-          onShowToast("Não foi possível identificar as colunas pelo nome do cabeçalho. Confira se a planilha tem uma linha com os nomes das colunas (TORRE, UNIDADE, PREÇO, ITBI, etc).");
-          return;
-        }
-
-        const colTorre = colIndices["TORRE"];
-        const colUnidade = colIndices["UNIDADE"];
-        const colPreco = colIndices["PREÇO"];
-
-        if (colTorre === undefined || colUnidade === undefined || colPreco === undefined) {
-          onShowToast("Colunas essenciais (TORRE, UNIDADE, PREÇO) não foram encontradas pelo nome do cabeçalho. Verifique os títulos das colunas na planilha.");
-          return;
-        }
-
-        const mappedHeaders = [
-          "Fase",
-          "TORRE",
-          "UNIDADE",
-          "ÁREA PRIVATIVA M² - APTO",
-          "ÁREA QUINTAL M²",
-          "TIPOLOGIA",
-          "AVALIAÇÃO",
-          "PREÇO",
-          "ITBI + Registro 1º Imóvel",
-          "ITBI + Registro 2º Imóvel"
-        ];
-
-        const { linhas: filteredRows, semPreco, duplicadas } = lerLinhasDaTabela(jsonData, headerRowIndex, colIndices);
-
-        // Preço inválido ou unidade repetida bloqueiam a planilha inteira: nada vai para a prévia nem para o salvamento.
-        const aviso = avisoDeBloqueio(semPreco, duplicadas);
-        if (aviso) {
-          setTempParsedData(null);
-          setErroImportacao(aviso);
-          onShowToast(aviso);
-          if (fileInputRef.current) fileInputRef.current.value = ''; // permite reenviar o mesmo arquivo
-          return;
-        }
-
-        setTempParsedData({
-          headers: mappedHeaders,
-          rows: filteredRows,
-          fileName: file.name
-        });
-
-        onShowToast(`Sucesso! ${filteredRows.length} unidades importadas da aba "Estudo (Status)".`);
-
+        resolve(interpretarTabela(jsonData, file.name));
       } catch (err) {
-        console.error(err);
-        onShowToast("Erro ao processar a planilha Excel.");
+        reject(err);
       }
     };
-
     reader.readAsBinaryString(file);
+  });
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = ''; // permite reenviar o mesmo arquivo depois de corrigido
+
+    receberPlanilha({
+      sequencia: envioRef,
+      ler: () => lerArquivo(file),
+      definirPrevia: setTempParsedData,
+      definirErro: setErroImportacao,
+      avisar: onShowToast
+    });
   };
 
   const handleClear = () => {
     const monthDefaults = getCurrentMonthDates();
+    envioRef.current++;
     setTempParsedData(null);
     setErroImportacao(null);
     setValidFrom(monthDefaults.validFrom);
@@ -256,6 +201,10 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
 
   const handleSaveTable = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (travaDaImportacao.mensagem() !== null) {
+      onShowToast('Já há um envio em andamento. Aguarde a resposta do banco antes de salvar de novo.');
+      return;
+    }
     if (!activeProd) {
       console.error('Salvar tabela: nenhum empreendimento selecionado. activeImportProductId =', activeImportProductId, '| ids disponíveis:', products.map(p => p.id));
       onShowToast("Por favor, selecione um empreendimento na lista suspensa.");
@@ -297,109 +246,108 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
       return;
     }
 
-    setIsSaving(true);
-    setSavingMsg('Preparando unidades...');
-    let unidadesProcessadas: any[] = [];
+    const previaEnviada = tempParsedData;
+    setErroImportacao(null);
 
-    try {
-      // Mapeamento dos dados processados para o formato esperado pelo Firestore
-      unidadesProcessadas = imoveisService.converterLinhasParaUnidades(activeProd.id, currentRows);
-      if (unidadesProcessadas.length === 0) {
-        throw new Error('Nenhuma unidade válida (torre e unidade preenchidas) encontrada na tabela');
-      }
-      setSavingMsg(`Salvando ${unidadesProcessadas.length} unidades...`);
-
-      // Substitui a tabela (arquivando antes a vigente, se uma planilha nova foi importada): grava as unidades novas em lote, exclui as antigas que sumiram
-      // da planilha e atualiza o empreendimento (vigência, nº de unidades, tabela ativa).
-      // Sem rede o commit do Firestore pode ficar pendente para sempre: o timeout evita o botão travado.
-      const res = await comTimeout(imoveisService.substituirTabelaEmpreendimento({
-        id: activeProd.id,
-        nome: activeProd.name,
-        delivery_date_phase1: activeProd.deliveryDatePhase1 || activeProd.deliveryDate,
-        delivery_date_phase2: activeProd.deliveryDatePhase2,
-        tabela_valid_from: validFrom,
-        tabela_valid_to: validTo,
-        tabela_file_name: currentFileName
-      }, unidadesProcessadas,
-        tempParsedData && activeProd.tableInfo?.active ? { nome: activeProd.name, tableInfo: activeProd.tableInfo } : undefined
-      ), 90000, 'Tempo esgotado ao gravar no Firestore. Verifique a conexão e tente novamente');
-      if (!res.success) {
-        throw new Error(res.error || 'Falha ao substituir a tabela');
-      }
-
-      let finalRows = currentRows;
-      if (res.data && res.data.length > 0) {
-        // Converte as unidades do banco de volta para o formato de linhas da tabela preservando colunas de ITBI
-        const converted = imoveisService.converterUnidadesParaLinhas(res.data);
-        if (converted && converted.length > 0) {
-          finalRows = converted.map((cRow, idx) => {
-            const orig = currentRows[idx];
-            if (orig && String(orig[1]).trim() === String(cRow[1]).trim() && String(orig[2]).trim() === String(cRow[2]).trim()) {
-              return [
-                cRow[0],
-                cRow[1],
-                cRow[2],
-                cRow[3],
-                cRow[4],
-                cRow[5],
-                cRow[6],
-                cRow[7],
-                orig[8] !== undefined && orig[8] !== null ? orig[8] : cRow[8],
-                orig[9] !== undefined && orig[9] !== null ? orig[9] : cRow[9]
-              ];
-            }
-            return cRow;
-          });
+    await travaDaImportacao.executar('Preparando unidades...', async () => {
+      try {
+        // Mapeamento dos dados processados para o formato esperado pelo Firestore
+        const unidadesProcessadas = imoveisService.converterLinhasParaUnidades(activeProd.id, currentRows);
+        if (unidadesProcessadas.length === 0) {
+          throw new Error('Nenhuma unidade válida (torre e unidade preenchidas) encontrada na tabela');
         }
+        travaDaImportacao.atualizar(`Salvando ${unidadesProcessadas.length} unidades...`);
+
+        // Substitui a tabela, arquivando antes a vigente se uma planilha nova foi importada.
+        const res = await imoveisService.substituirTabelaEmpreendimento({
+          id: activeProd.id,
+          nome: activeProd.name,
+          delivery_date_phase1: activeProd.deliveryDatePhase1 || activeProd.deliveryDate,
+          delivery_date_phase2: activeProd.deliveryDatePhase2,
+          tabela_valid_from: validFrom,
+          tabela_valid_to: validTo,
+          tabela_file_name: currentFileName
+        }, unidadesProcessadas,
+          tempParsedData && activeProd.tableInfo?.active ? { nome: activeProd.name, tableInfo: activeProd.tableInfo } : undefined
+        );
+        if (!res.success) {
+          throw new Error(res.error || 'Falha ao substituir a tabela');
+        }
+
+        let finalRows = currentRows;
+        if (res.data && res.data.length > 0) {
+          // Converte as unidades do banco de volta para o formato de linhas da tabela preservando colunas de ITBI
+          const converted = imoveisService.converterUnidadesParaLinhas(res.data);
+          if (converted && converted.length > 0) {
+            finalRows = converted.map((cRow, idx) => {
+              const orig = currentRows[idx];
+              if (orig && String(orig[1]).trim() === String(cRow[1]).trim() && String(orig[2]).trim() === String(cRow[2]).trim()) {
+                return [
+                  cRow[0],
+                  cRow[1],
+                  cRow[2],
+                  cRow[3],
+                  cRow[4],
+                  cRow[5],
+                  cRow[6],
+                  cRow[7],
+                  orig[8] !== undefined && orig[8] !== null ? orig[8] : cRow[8],
+                  orig[9] !== undefined && orig[9] !== null ? orig[9] : cRow[9]
+                ];
+              }
+              return cRow;
+            });
+          }
+        }
+
+        const newTableInfo: TableInfo = {
+          validFrom,
+          validTo,
+          fileName: currentFileName,
+          headers: currentHeaders,
+          rows: finalRows,
+          active: true
+        };
+
+        setErroImportacao(null);
+        // Salva no estado global e no cache local (localStorage)
+        onSaveTableInfo(activeProd.id, newTableInfo);
+        // Limpa a prévia que foi enviada para a tela mostrar só a tabela vigente.
+        setTempParsedData(atual => atual === previaEnviada ? null : atual);
+        setLookupTorre('');
+        setLookupUnidade('');
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        onShowToast(`Tabela ativada com sucesso! ${unidadesProcessadas.length} unidades salvas.`);
+
+        // Dispara evento customizado: o App recarrega empreendimentos e unidades do Firestore
+        // (syncFromFirestore), atualizando a badge e o contador de unidades em todas as abas
+        window.dispatchEvent(new CustomEvent('tabela_atualizada'));
+        if (arquivadasAbertas) carregarArquivadas(activeProd.id);
+
+      } catch (err: any) {
+        console.error('Erro ao salvar a tabela de vendas:', {
+          empreendimento: activeProd.id,
+          vigencia: [validFrom, validTo],
+          unidades: currentRows.length,
+          erro: err
+        });
+
+        // A prévia continua na tela e a tabela local não muda: assim dá para tentar de novo,
+        // arquivando a tabela anterior, sem mostrar como vigente o que não está no banco.
+        const mensagem = `A tabela de ${activeProd.name} NÃO foi salva. ${err?.message || 'Falha de conexão.'}`;
+        setErroImportacao(mensagem);
+        onShowToast(mensagem);
       }
-
-      const newTableInfo: TableInfo = {
-        validFrom,
-        validTo,
-        fileName: currentFileName,
-        headers: currentHeaders,
-        rows: finalRows,
-        active: true
-      };
-
-      // Salva no estado global e no cache local (localStorage)
-      onSaveTableInfo(activeProd.id, newTableInfo);
-      // Limpa o arquivo importado (preview e input) para a tela mostrar só a tabela vigente.
-      setTempParsedData(null);
-      setLookupTorre('');
-      setLookupUnidade('');
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      onShowToast(`Tabela ativada com sucesso! ${unidadesProcessadas.length} unidades salvas.`);
-
-      // Dispara evento customizado: o App recarrega empreendimentos e unidades do Firestore
-      // (syncFromFirestore), atualizando a badge e o contador de unidades em todas as abas
-      window.dispatchEvent(new CustomEvent('tabela_atualizada'));
-      if (arquivadasAbertas) carregarArquivadas(activeProd.id);
-
-    } catch (err: any) {
-      console.error('Erro ao salvar a tabela de vendas:', {
-        empreendimento: activeProd.id,
-        vigencia: [validFrom, validTo],
-        unidades: currentRows.length,
-        erro: err
-      });
-
-      // Fallback local se o banco falhar
-      const newTableInfo: TableInfo = {
-        validFrom,
-        validTo,
-        fileName: currentFileName,
-        headers: currentHeaders,
-        rows: currentRows,
-        active: true
-      };
-      onSaveTableInfo(activeProd.id, newTableInfo);
-      setTempParsedData(null);
-      onShowToast(`Erro ao salvar no Firestore: ${err?.message || 'falha de conexão'}. A tabela foi mantida apenas localmente.`);
-    } finally {
-      setIsSaving(false);
-      setSavingMsg('');
-    }
+    }, {
+      // Sem rede o Firestore pode ficar pendente: o botão continua travado, apenas avisamos.
+      ms: 90000,
+      aoDemorar: () => {
+        const mensagem = 'O envio está demorando e ainda pode estar finalizando. O botão continua bloqueado até o banco responder; se recarregar a página, confira a tabela antes de enviar de novo.';
+        travaDaImportacao.atualizar('Ainda enviando...');
+        setErroImportacao(mensagem);
+        onShowToast(mensagem);
+      }
+    });
   };
 
   const currentHeaders = tempParsedData?.headers || activeProd?.tableInfo?.headers || [];
@@ -456,7 +404,8 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
               {products.map(p => {
                 const isActive = Boolean(p.tableInfo && p.tableInfo.active);
                 const isVencida = isActive && isTabelaVencida(p.tableInfo?.validTo, currentDate);
-                const rotulo = !isActive ? ' — ⚠️ Sem Tabela Ativa' : isVencida ? ' — ⏰ Tabela Vencida' : ' — ✓ Tabela Vigente';
+                const isFutura = isActive && isTabelaFutura(p.tableInfo?.validFrom, currentDate);
+                const rotulo = !isActive ? ' — ⚠️ Sem Tabela Ativa' : isVencida ? ' — ⏰ Tabela Vencida' : isFutura ? ' — ⏳ Ainda Não Vigente' : ' — ✓ Tabela Vigente';
                 return (
                   <option key={p.id} value={p.id}>
                     {p.name}{rotulo}
@@ -471,6 +420,12 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 shadow-2xs">
                   <AlertTriangle className="w-3.5 h-3.5" /> Tabela Vencida desde {formatDateBr(activeProd?.tableInfo?.validTo)} ({activeProd?.tableInfo?.rows?.length || 0} unid.)
+                </span>
+              </div>
+            ) : hasTable && tabelaFutura ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 shadow-2xs">
+                  <CalendarClock className="w-3.5 h-3.5" /> Vigente a partir de {formatDateBr(activeProd?.tableInfo?.validFrom)} ({activeProd?.tableInfo?.rows?.length || 0} unid.)
                 </span>
               </div>
             ) : hasTable ? (
@@ -544,6 +499,15 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
               </div>
             </div>
           </div>
+
+          {isTabelaFutura(validFrom, currentDate) && (
+            <div className="bg-amber-50 p-3 rounded-xl border border-amber-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <p className="text-[11px] text-amber-800 font-medium">
+                A vigência começa em {formatDateBr(validFrom)}. Se salvar agora, este empreendimento fica sem simulação até essa data, porque a tabela atual é substituída.
+              </p>
+            </div>
+          )}
 
           {/* ARQUIVO DO EXCEL (DROPZONE) */}
           <div className="space-y-2">

@@ -38,7 +38,7 @@ export function useExportacaoPdf({ cargo, condicao, incluirVisibilidadeDaTela, o
 
     const [pdf, tela] = await Promise.all([
       pdfPermissoesService.carregarConfiguracaoParaExportar(cargo, condicao),
-      incluirVisibilidadeDaTela ? telaVisibilidadeService.carregarConfiguracaoOuNull(cargo, condicao) : undefined
+      incluirVisibilidadeDaTela ? telaVisibilidadeService.carregarConfiguracaoOuNull(cargo, condicao, true) : undefined
     ]);
 
     clearTimeout(avisoDeEspera);
