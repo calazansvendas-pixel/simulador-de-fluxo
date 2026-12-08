@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, setDoc } from 'firebase/firestore';
+import { collection, doc, getDocFromServer, getDocs, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebaseClient';
 import { idSeguro, mensagemDeErro } from '../lib/firestoreUtils';
 import { Cargo, PdfConditionKind, PdfExportSettings, PdfExportSettingsByKind } from '../types';
@@ -51,7 +51,7 @@ export const pdfPermissoesService = {
   // `null` = não foi possível ler (rede/offline/permissão): quem chama deve bloquear a exportação.
   async carregarConfiguracaoParaExportar(cargo: Cargo, condicao: PdfConditionKind): Promise<PdfExportSettings | null> {
     return lerPermissaoOuNull(
-      () => getDoc(doc(db, 'pdf_export_settings_por_cargo', idSeguro(cargo, condicao))),
+      () => getDocFromServer(doc(db, 'pdf_export_settings_por_cargo', idSeguro(cargo, condicao))),
       dados => rowParaSettings(dados as PdfSettingsRow),
       DEFAULT_PDF_EXPORT_SETTINGS
     );

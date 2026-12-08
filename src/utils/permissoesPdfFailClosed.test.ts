@@ -33,8 +33,8 @@ describe('permissões do PDF: leitura bem-sucedida', () => {
   it('aplica a restrição cadastrada', async () => {
     expect(await ler(async () => documento(restrito))).toEqual(restrito);
   });
-  it('restrição que está no cache continua valendo', async () => {
-    expect(await ler(async () => documento(restrito, true))).toEqual(restrito);
+  it('configuração que só está no cache não é aceita (pode estar desatualizada)', async () => {
+    expect(await ler(async () => documento(restrito, true))).toBe(null);
   });
   it('sem configuração confirmada pelo servidor, usa o padrão', async () => {
     expect(await ler(async () => documento(undefined))).toEqual(tudoVisivel);
