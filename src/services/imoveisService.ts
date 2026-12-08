@@ -16,6 +16,7 @@ import { auth, db } from '../lib/firebaseClient';
 import { commitEmLotes, desempacotarJson, empacotarJson, idSeguro, mensagemDeErro } from '../lib/firestoreUtils';
 import { INITIAL_PRODUCTS } from '../data/initialProducts';
 import { parseM2Number, parseCurrency, formatArea } from '../utils/formatters';
+import { unidadesLidas } from '../utils/unidadesDoBanco';
 
 /*
  * ESTRUTURA DO FIRESTORE — EMPREENDIMENTOS, UNIDADES E SIMULAÇÕES
@@ -331,53 +332,21 @@ export const imoveisService = {
     }
   },
 
-  // Lista unidades por empreendimento (Tenta Firestore, se falhar tenta Mock)
+  // Lista as unidades do empreendimento. Sem unidades no banco devolve [] (nunca dados de exemplo);
+  // falha de leitura lança erro, para quem chamou não tratar como "tabela excluída".
   async listarUnidadesPorEmpreendimento(empId: string) {
-    try {
-      const snap = await getDocs(query(collection(db, 'unidades'), where('empreendimento_id', '==', empId)));
+    const snap = await getDocs(query(collection(db, 'unidades'), where('empreendimento_id', '==', empId)));
 
-      if (snap.empty) {
-        throw new Error('Fallback para Mock local');
-      }
-      return snap.docs.map(comId).map((u: any) => ({
-        ...u,
-        area_privativa: parseM2Number(u.area_privativa),
-        quintal: parseM2Number(u.quintal),
-        preco_tabela: parseCurrency(u.preco_tabela),
-        avaliacao_bancaria: parseCurrency(u.avaliacao_bancaria),
-        itbi_primeiro_imovel: parseCurrency(u.itbi_primeiro_imovel !== undefined && u.itbi_primeiro_imovel !== null ? u.itbi_primeiro_imovel : u.itbi_total),
-        itbi_segundo_imovel: parseCurrency(u.itbi_segundo_imovel !== undefined && u.itbi_segundo_imovel !== null ? u.itbi_segundo_imovel : u.itbi_total),
-        itbi_total: parseCurrency(u.itbi_segundo_imovel !== undefined && u.itbi_segundo_imovel !== null ? u.itbi_segundo_imovel : u.itbi_total)
-      }));
-    } catch (e) {
-      // Tenta achar o empreendimento nos mocks
-      const prod = INITIAL_PRODUCTS.find(p => p.id === empId) || INITIAL_PRODUCTS[0];
-      if (prod && prod.tableInfo && prod.tableInfo.rows) {
-        // Mapeia o array do CSV (rows) para o formato de objetos que a interface entende
-        return prod.tableInfo.rows.map((row: any[]) => {
-          // O formato padrão do CSV no Mock:
-          // 0=Fase, 1=Torre, 2=Unidade, 3=Area Priv, 4=Area Quintal, 5=Tipologia, 6=Avaliacao, 7=PrecoTabela, 8=ITBI (1o), 9=ITBI (2o)
-          const itbi1 = parseCurrency(row[8]);
-          const itbi2 = parseCurrency(row[9]) || itbi1;
-          return {
-            id: `${row[1]}-${row[2]}`,
-            empreendimento_id: empId,
-            torre: row[1]?.trim() || '',
-            unidade: row[2]?.trim() || '',
-            tipologia: row[5] || '2 Quartos',
-            area_privativa: parseM2Number(row[3]),
-            quintal: parseM2Number(row[4]),
-            preco_tabela: parseCurrency(row[7]),
-            avaliacao_bancaria: parseCurrency(row[6]),
-            itbi_primeiro_imovel: itbi1,
-            itbi_segundo_imovel: itbi2,
-            itbi_total: itbi2,
-            status: row[0] || '1ª Fase'
-          };
-        }).filter(u => u.torre !== '' && u.unidade !== '');
-      }
-      return [];
-    }
+    return unidadesLidas(snap.docs, snap.metadata.fromCache).map(comId).map((u: any) => ({
+      ...u,
+      area_privativa: parseM2Number(u.area_privativa),
+      quintal: parseM2Number(u.quintal),
+      preco_tabela: parseCurrency(u.preco_tabela),
+      avaliacao_bancaria: parseCurrency(u.avaliacao_bancaria),
+      itbi_primeiro_imovel: parseCurrency(u.itbi_primeiro_imovel !== undefined && u.itbi_primeiro_imovel !== null ? u.itbi_primeiro_imovel : u.itbi_total),
+      itbi_segundo_imovel: parseCurrency(u.itbi_segundo_imovel !== undefined && u.itbi_segundo_imovel !== null ? u.itbi_segundo_imovel : u.itbi_total),
+      itbi_total: parseCurrency(u.itbi_segundo_imovel !== undefined && u.itbi_segundo_imovel !== null ? u.itbi_segundo_imovel : u.itbi_total)
+    }));
   },
 
   // Salvar Simulação
