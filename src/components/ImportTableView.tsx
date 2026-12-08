@@ -2,9 +2,9 @@ import React, { useState, useRef } from 'react';
 import { FileCheck, CheckCircle, AlertCircle, Trash2, CalendarClock, UploadCloud, Search, XCircle, Table as TableIcon, CheckCircle2, AlertTriangle, Loader2, Archive, ChevronDown, ChevronUp } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Product, TableInfo } from '../types';
-import { COLUMN_DEFINITIONS, formatCurrency, formatArea, parseCurrency, parseM2Number, isTabelaVencida, formatDateBr } from '../utils/formatters';
+import { COLUMN_DEFINITIONS, formatCurrency, formatArea, parseCurrency, isTabelaVencida, formatDateBr } from '../utils/formatters';
 import { imoveisService } from '../services/imoveisService';
-import { identificarColunas, precoDeTabelaValido, avisoDePrecoInvalido } from '../utils/colunasDaTabela';
+import { identificarColunas, lerLinhasDaTabela, avisoDeBloqueio } from '../utils/colunasDaTabela';
 
 interface ImportTableViewProps {
   products: Product[];
@@ -190,16 +190,9 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
           return;
         }
 
-        const colFase = colIndices["Fase"];
         const colTorre = colIndices["TORRE"];
         const colUnidade = colIndices["UNIDADE"];
-        const colAreaPriv = colIndices["ÁREA PRIVATIVA M² - APTO"];
-        const colQuintal = colIndices["ÁREA QUINTAL M²"];
-        const colTipologia = colIndices["TIPOLOGIA"];
-        const colAvaliacao = colIndices["AVALIAÇÃO"];
         const colPreco = colIndices["PREÇO"];
-        const colItbi1 = colIndices["ITBI + Registro 1º Imóvel"];
-        const colItbi2 = colIndices["ITBI + Registro 2º Imóvel"];
 
         if (colTorre === undefined || colUnidade === undefined || colPreco === undefined) {
           onShowToast("Colunas essenciais (TORRE, UNIDADE, PREÇO) não foram encontradas pelo nome do cabeçalho. Verifique os títulos das colunas na planilha.");
@@ -219,131 +212,11 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
           "ITBI + Registro 2º Imóvel"
         ];
 
-        // Conjunto estrito de torres residenciais válidas ("A" a "H")
-        const VALID_RESIDENTIAL_TOWERS = new Set(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']);
+        const { linhas: filteredRows, semPreco, duplicadas } = lerLinhasDaTabela(jsonData, headerRowIndex, colIndices);
 
-        // Palavras-chave para descarte de rodapés, resumos, viabilidade e totais
-        const blacklistedKeywords = [
-          'viabilidade',
-          'falta de',
-          'falta',
-          'total geral',
-          'quadro de resumo',
-          'saldo devedor',
-          'estoque total',
-          'resumo geral',
-          'tabela de precos',
-          'tabela de preços',
-          'media ponderada',
-          'somatorio',
-          'somatório',
-          'resultado final'
-        ];
-
-        const filteredRows: (string | number)[][] = [];
-        const unidadesSemPreco: string[] = [];
-
-        // Itera a partir da linha de dados (Linha 3 / índice 2 até o fim das unidades)
-        for (let r = headerRowIndex + 1; r < jsonData.length; r++) {
-          const rawRow = jsonData[r];
-          if (!rawRow || !Array.isArray(rawRow)) continue;
-
-          // 1. Filtro contra textos de rodapés, resumos, viabilidade e totais gerais (linhas 514+)
-          const fullRowText = rawRow.map(c => String(c ?? '').toLowerCase()).join(' ');
-          if (blacklistedKeywords.some(kw => fullRowText.includes(kw))) {
-            continue;
-          }
-
-          // 2. Validação da Coluna TORRE (Coluna B / índice 1): Deve ser torre residencial ("A" a "H")
-          const rawTorre = rawRow[colTorre];
-          const cleanTorre = String(rawTorre ?? '')
-            .trim()
-            .toUpperCase()
-            .replace(/^(TORRE|BLOCO)\s*/i, '')
-            .trim();
-
-          if (!cleanTorre || !VALID_RESIDENTIAL_TOWERS.has(cleanTorre)) {
-            continue;
-          }
-
-          // 3. Validação da Coluna UNIDADE (Coluna E / índice 4): Descarte se for "LOJA", cabeçalho ou sem dígitos
-          const rawUnidade = rawRow[colUnidade];
-          const unidadeStr = String(rawUnidade ?? '').trim();
-          if (!unidadeStr) continue;
-
-          const upperUnidade = unidadeStr.toUpperCase();
-          if (
-            upperUnidade.includes('LOJA') ||
-            upperUnidade.includes('COMERCIAL') ||
-            upperUnidade.includes('ADM') ||
-            upperUnidade.includes('UNIDADE') ||
-            upperUnidade.includes('APTO') ||
-            upperUnidade.includes('APT') ||
-            upperUnidade.includes('TOTAL')
-          ) {
-            continue;
-          }
-
-          const hasDigits = /\d+/.test(unidadeStr);
-          if (!hasDigits || unidadeStr.length > 8) {
-            continue;
-          }
-
-          // 4. Extração e sanitização dos valores
-          const preco = parseCurrency(rawRow[colPreco]);
-          const avaliacao = parseCurrency(rawRow[colAvaliacao]);
-          let itbi1 = parseCurrency(rawRow[colItbi1]);
-          let itbi2 = parseCurrency(rawRow[colItbi2]) || itbi1;
-          const areaPriv = parseM2Number(rawRow[colAreaPriv]);
-          const areaQuintal = parseM2Number(rawRow[colQuintal]);
-          const tipologia = String(rawRow[colTipologia] ?? '').trim() || '2 Quartos';
-          
-          // Fase (Coluna A / índice 0)
-          const rawFase = rawRow[colFase];
-          let fase = '1ª Fase';
-          if (rawFase !== undefined && rawFase !== null && String(rawFase).trim() !== '') {
-            const fStr = String(rawFase).trim();
-            if (/^\d+$/.test(fStr)) {
-              fase = `${fStr}ª Fase`;
-            } else {
-              fase = fStr;
-            }
-          }
-
-          // Ignora linhas sem nenhuma informação numérica relevante
-          if (preco <= 0 && avaliacao <= 0 && areaPriv <= 0) {
-            continue;
-          }
-
-          if (!precoDeTabelaValido(rawRow[colPreco])) {
-            unidadesSemPreco.push(`${cleanTorre}-${unidadeStr}`);
-          }
-
-          // Validação e isolamento do ITBI (manter estritamente a taxa de registro, sem embutir o preço do imóvel)
-          if (preco > 50000 && itbi1 > preco) {
-            itbi1 = Math.max(0, Math.round((itbi1 - preco) * 100) / 100);
-          }
-          if (preco > 50000 && itbi2 > preco) {
-            itbi2 = Math.max(0, Math.round((itbi2 - preco) * 100) / 100);
-          }
-
-          filteredRows.push([
-            fase,
-            cleanTorre,
-            unidadeStr,
-            formatArea(areaPriv),
-            formatArea(areaQuintal),
-            tipologia,
-            avaliacao,
-            preco,
-            itbi1,
-            itbi2
-          ]);
-        }
-
-        // Uma única unidade sem preço bloqueia a planilha inteira: nada vai para a prévia nem para o salvamento.
-        if (unidadesSemPreco.length > 0) {
-          const aviso = avisoDePrecoInvalido(unidadesSemPreco);
+        // Preço inválido ou unidade repetida bloqueiam a planilha inteira: nada vai para a prévia nem para o salvamento.
+        const aviso = avisoDeBloqueio(semPreco, duplicadas);
+        if (aviso) {
           setTempParsedData(null);
           setErroImportacao(aviso);
           onShowToast(aviso);

@@ -451,6 +451,10 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
         imoveisService.listarUnidadesPorEmpreendimento(currentProd.id).then(data => {
           setDbUnits(data || []);
           setDbUnitsLoaded(true);
+        }).catch(e => {
+          // Falha de leitura: sem unidades para escolher, mas sem invalidar a seleção já feita.
+          console.warn('Aviso ao buscar unidades:', e);
+          setDbUnits([]);
         });
       }
     };
