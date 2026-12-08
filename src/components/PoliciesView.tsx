@@ -50,7 +50,8 @@ interface PoliciesViewProps {
   products: Product[];
   activeProductId: string;
   onSelectProduct: (productId: string) => void;
-  onSaveProductPolicy: (updatedProduct: Product) => void;
+  // `salvarExplicito` = botão "Salvar Alterações" (é o que libera o simulador para um empreendimento sem política).
+  onSaveProductPolicy: (updatedProduct: Product, salvarExplicito?: boolean) => void;
   onDeleteProduct: (productId: string) => void;
   onOpenNewProductModal: () => void;
   onShowToast: (message: string) => void;
@@ -121,7 +122,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
   // chega ao App, nem as automáticas (trocar de condição/fase salva o formulário
   // anterior). Os campos também ficam desabilitados via <fieldset disabled>.
   const somenteLeitura = !podeEditar;
-  const onSaveProductPolicy: typeof onSaveProductPolicyProp = (p) => { if (!somenteLeitura) onSaveProductPolicyProp(p); };
+  const onSaveProductPolicy: typeof onSaveProductPolicyProp = (p, explicito) => { if (!somenteLeitura) onSaveProductPolicyProp(p, explicito); };
   const onDeleteProduct: typeof onDeleteProductProp = (id) => { if (!somenteLeitura) onDeleteProductProp(id); };
   const onOpenNewProductModal: typeof onOpenNewProductModalProp = () => { if (!somenteLeitura) onOpenNewProductModalProp(); };
   const activeProd = products.find(p => p.id === activeProductId) || products[0];
@@ -1225,7 +1226,7 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
       conditions: updatedConditions
     };
 
-    onSaveProductPolicy(updatedProd);
+    onSaveProductPolicy(updatedProd, true);
     onShowToast("✓ Alterações salvas com sucesso!");
   };
 
@@ -1513,6 +1514,16 @@ export const PoliciesView: React.FC<PoliciesViewProps> = ({
             )}
           </div>
         </div>
+
+        {activeProd && activeProd.politicaSalva === false && (
+          <div role="alert" className="text-xs rounded-xl border border-amber-300 bg-amber-50 text-amber-900 p-3.5">
+            <strong className="block font-bold">Este empreendimento ainda não tem política comercial salva</strong>
+            <span className="font-medium">
+              O simulador fica bloqueado até você clicar em "Salvar Alterações". Os valores abaixo são um modelo padrão:
+              confira cada condição comercial antes de salvar.
+            </span>
+          </div>
+        )}
 
         {/* FORMULÁRIO DE EDIÇÃO DO EMPREENDIMENTO */}
         <div className="space-y-5 text-xs pt-1">

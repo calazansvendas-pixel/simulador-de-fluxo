@@ -201,6 +201,8 @@ export interface Product {
   /** Teto (YYYY-MM-DD) da validade das simulações; vazio = último dia do mês. */
   dataLimiteValidade?: string;
   conditions: CommercialCondition[];
+  /** Política salva no Firestore: true/false confirmado pelo banco; ausente = não confirmado (ver utils/politicaDoEmpreendimento). */
+  politicaSalva?: boolean;
   tableInfo: TableInfo;
   options?: string[];
   numParcelas?: number;

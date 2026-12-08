@@ -9,6 +9,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   query,
   setDoc,
@@ -19,6 +20,8 @@ import {
 import { auth, db } from '../lib/firebaseClient';
 import { commitEmLotes, mensagemDeErro } from '../lib/firestoreUtils';
 import { Cargo, PerfilUsuario, StatusConta } from '../types';
+import { comLimiteDeTempo } from '../utils/leituraDePermissoes';
+import { resolverEmpreendimentosLiberados } from '../utils/empreendimentosLiberados';
 
 /*
  * ESTRUTURA DO FIRESTORE — ACESSO & PERMISSÕES
@@ -615,30 +618,19 @@ export const authService = {
 
   // --- Empreendimentos liberados (acesso por hierarquia) --------------------
 
-  // Resolve, em tempo real, a lista efetiva de empreendimentos que o próprio
-  // usuário logado pode ver: sobe a árvore de `superior_id` até achar a
-  // primeira trava manual (lista não-nula); se chegar ao topo sem achar
-  // nenhuma, cai no padrão do cargo de quem está no topo. `null` de volta (ou
-  // qualquer erro de rede/consulta) significa "sem restrição configurada", o
-  // mesmo default seguro usado em todo o app.
+  // Lista efetiva de empreendimentos que o usuário logado pode ver, lida no servidor
+  // (regra em utils/empreendimentosLiberados.ts). `null` = confirmado que não há
+  // restrição; falha de leitura ou demora LANÇA erro, para quem chama bloquear.
   async empreendimentosLiberadosEfetivos(usuarioId: string): Promise<string[] | null> {
-    try {
-      let atualId: string | null = usuarioId;
-      for (let profundidade = 0; atualId && profundidade < 20; profundidade++) {
-        const snap = await getDoc(doc(db, 'perfis_publicos', atualId));
-        if (!snap.exists()) return null;
-        const dados = snap.data();
-        if (dados.empreendimentos_liberados != null) return dados.empreendimentos_liberados as string[];
-        if (!dados.superior_id) {
-          const padrao = await getDoc(doc(db, 'empreendimentos_padrao_por_cargo', String(dados.cargo)));
-          return padrao.exists() ? ((padrao.data().empreendimentos_liberados as string[]) ?? null) : null;
-        }
-        atualId = dados.superior_id as string;
-      }
-      return null;
-    } catch {
-      return null;
-    }
+    const lerDe = (colecao: string) => async (id: string) => {
+      const snap = await getDocFromServer(doc(db, colecao, id));
+      return snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+    };
+    return comLimiteDeTempo(resolverEmpreendimentosLiberados(
+      usuarioId,
+      lerDe('perfis_publicos'),
+      lerDe('empreendimentos_padrao_por_cargo')
+    ));
   },
 
   // Lê o padrão de empreendimentos liberados configurado para cada cargo (usado

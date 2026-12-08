@@ -12,6 +12,8 @@ import { ActiveTab, Product, SimulationData } from '../types';
 import { formatCurrency, formatDeliveryText, parseCurrency, formatForEdit } from '../utils/formatters';
 import { ensureProductConditions, getConditionKind } from '../utils/calculations';
 import { CONDICOES_APP } from '../config/telasApp';
+import { situacaoDaPolitica, AVISOS_DA_POLITICA } from '../utils/politicaDoEmpreendimento';
+import { EstadoDosLiberados, AVISO_LIBERADOS_CARREGANDO, AVISO_LIBERADOS_FALHA } from '../utils/empreendimentosLiberados';
 
 interface SimulatorViewProps {
   simulationData: SimulationData;
@@ -28,6 +30,11 @@ interface SimulatorViewProps {
   condicoesLiberadas?: string[];
   // canEditPolicies do usuário logado — sem ele, o botão "Editar Políticas" some.
   podeEditarPoliticas?: boolean;
+  // Situação da consulta de empreendimentos liberados: fora de 'ok', nenhum é oferecido.
+  statusLiberados: EstadoDosLiberados['status'];
+  onRecarregarLiberados: () => void;
+  // false enquanto a primeira leitura dos empreendimentos no banco não terminou.
+  politicasCarregadas: boolean;
 }
 
 export const SimulatorView: React.FC<SimulatorViewProps> = ({
@@ -40,7 +47,10 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
   onNavigateToPolicies,
   onResetAll,
   condicoesLiberadas,
-  podeEditarPoliticas = false
+  podeEditarPoliticas = false,
+  statusLiberados,
+  onRecarregarLiberados,
+  politicasCarregadas
 }) => {
   // Fallback seguro caso simulationData venha undefined
   const safeSimulationData: SimulationData = simulationData || {
@@ -378,7 +388,18 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
                   card por empreendimento: escolhe-se o empreendimento aqui,
                   e só então aparece o card com sua condição comercial e o
                   "Avançar". */}
-              <div>
+              {statusLiberados !== 'ok' && (
+                <div role="status" className={`text-xs font-semibold rounded-lg border p-3 text-center space-y-2 ${statusLiberados === 'falha' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-slate-50 border-slate-200 text-slate-500'}`}>
+                  <p>{statusLiberados === 'falha' ? AVISO_LIBERADOS_FALHA : AVISO_LIBERADOS_CARREGANDO}</p>
+                  {statusLiberados === 'falha' && (
+                    <button type="button" onClick={onRecarregarLiberados} className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold cursor-pointer">
+                      Tentar novamente
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className={statusLiberados !== 'ok' ? 'hidden' : undefined}>
                 <select
                   value={selectedProdId}
                   onChange={(e) => setSelectedProdId(e.target.value)}
@@ -395,6 +416,7 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
 
               {(() => {
                 const p = (products || []).find(prod => prod && prod.id === selectedProdId);
+                if (statusLiberados !== 'ok') return null;
                 if (!p) {
                   return (
                     <p className="text-xs text-slate-400 font-medium text-center py-2">
@@ -427,7 +449,9 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
                       targetTab: item.tab
                     }))
                 );
-                const opcaoSelecionada = opcoesCondicao.find(o => o.value === selectedCondValue);
+                // Sem política salva no banco não há condição a escolher nem como avançar.
+                const situacao = situacaoDaPolitica(p.politicaSalva, politicasCarregadas);
+                const opcaoSelecionada = situacao === 'ok' ? opcoesCondicao.find(o => o.value === selectedCondValue) : undefined;
 
                 const borderBg = p.isFeatured ? 'border-amber-300 bg-amber-50/30' : 'border-slate-200 bg-white';
                 const badgeDot = p.isFeatured ? 'bg-amber-500' : 'bg-morar-600';
@@ -451,8 +475,16 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
                       )}
                     </div>
 
+                    {situacao !== 'ok' && (
+                      <div role="alert" className="text-xs rounded-lg border border-amber-300 bg-amber-50 text-amber-900 p-3">
+                        <strong className="block font-bold">{AVISOS_DA_POLITICA[situacao].titulo}</strong>
+                        <span className="font-medium">{AVISOS_DA_POLITICA[situacao].texto}</span>
+                      </div>
+                    )}
+
                     <div className="flex gap-2 w-full">
                       <select
+                        disabled={situacao !== 'ok'}
                         value={selectedCondValue}
                         onChange={(e) => onSelectCondition(p.id, e.target.value)}
                         className="flex-1 min-w-0 py-2 px-3 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-morar-600 cursor-pointer font-medium shadow-2xs"

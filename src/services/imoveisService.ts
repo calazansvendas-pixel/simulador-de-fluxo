@@ -63,6 +63,8 @@ interface DadosDoEmpreendimento {
   delivery_date_phase1?: string;
   delivery_date_phase2?: string;
   conditions?: unknown;
+  // true = só rascunho (não libera o simulador); false = salva em "Salvar Alterações"; ausente mantém.
+  politica_pendente?: boolean;
   is_featured?: boolean;
   // '' apaga a data limite; ausente mantém o que está no banco.
   data_limite_validade?: string;
@@ -83,6 +85,7 @@ function payloadDoEmpreendimento(emp: DadosDoEmpreendimento): Record<string, unk
     delivery_date_phase2: emp.delivery_date_phase2 || null
   };
   if (emp.conditions !== undefined) payload.conditions_json = empacotarJson(emp.conditions);
+  if (emp.politica_pendente !== undefined) payload.politica_pendente = emp.politica_pendente;
   if (emp.is_featured !== undefined) payload.is_featured = emp.is_featured;
   if (emp.data_limite_validade !== undefined) payload.data_limite_validade = emp.data_limite_validade || null;
   // valid_from/valid_to espelham tabela_valid_from/to (o App lê os tabela_*).
