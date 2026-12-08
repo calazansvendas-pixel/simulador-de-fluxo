@@ -1884,6 +1884,14 @@ export function vencimentoDasChaves(entrega: string | undefined, mesesAntes: num
 }
 
 /**
+ * 1ª parcela Pós-Obra: mês seguinte à entrega, com o mesmo piso das chaves (com a entrega já
+ * passada, o parcelamento começaria no passado).
+ */
+export function inicioDoPosObra(entrega: string | undefined, dataBase: string): string {
+  return vencimentoDasChaves(entrega, -1, dataBase);
+}
+
+/**
  * Conta quantas datas de Junho ou Dezembro caem estritamente entre `hojeStr`
  * e `chavesDataStr` (os dois extremos não contam: um Junho/Dezembro que já
  * passou não gera intermediária, e a própria data das chaves é uma parcela à
