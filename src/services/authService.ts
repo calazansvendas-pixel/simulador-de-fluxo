@@ -27,6 +27,7 @@ import { resolverEmpreendimentosLiberados } from '../utils/empreendimentosLibera
 import { consultarLista, ResultadoDaLista } from '../utils/consultaDeLista';
 import { confirmarNoBanco, gravarEmLotesComFalhas } from '../utils/gravacaoEmLote';
 import { cadastrarSemPerfilOrfao } from '../utils/cadastroSeguro';
+import { excluirSemDeixarOrfaos } from '../utils/exclusaoComSubordinados';
 
 /*
  * ESTRUTURA DO FIRESTORE — ACESSO & PERMISSÕES
@@ -593,12 +594,32 @@ export const authService = {
   // app e de qualquer hierarquia). O login dela em si (Firebase Auth) só é
   // apagado de fato pelo Console do Firebase ou por um backend (Admin SDK) —
   // não é algo possível de fazer com a chave pública usada aqui.
-  async excluirUsuario(id: string) {
+  // Quem tem subordinados só é excluído com o novo superior deles definido (null = sem superior).
+  async excluirUsuario(id: string, novoSuperiorDosSubordinados?: string | null) {
     try {
-      const batch = writeBatch(db);
-      batch.delete(doc(db, 'perfis', id));
-      batch.delete(doc(db, 'perfis_publicos', id));
-      await batch.commit();
+      await excluirSemDeixarOrfaos({
+        listarDiretos: async () => {
+          const snap = await confirmarNoBanco(getDocsFromServer(query(collection(db, 'perfis_publicos'), where('superior_id', '==', id))));
+          return snap.docs.map(d => ({ id: d.id, nome: String(d.data().nome_completo || d.id) }));
+        },
+        reatribuir: async (subordinadoId, novoSuperiorId) => {
+          if (novoSuperiorId) {
+            const novo = await confirmarNoBanco(getDocFromServer(doc(db, 'perfis_publicos', novoSuperiorId)));
+            if (!novo.exists() || novoSuperiorId === id || ((novo.data().ancestrais || []) as string[]).includes(id)) {
+              throw new Error('O novo superior precisa existir e não pode estar abaixo de quem será excluído.');
+            }
+          }
+          const lote = writeBatch(db);
+          await mudarSuperiorNoLote(lote, subordinadoId, novoSuperiorId);
+          await confirmarNoBanco(lote.commit());
+        },
+        excluir: async () => {
+          const batch = writeBatch(db);
+          batch.delete(doc(db, 'perfis', id));
+          batch.delete(doc(db, 'perfis_publicos', id));
+          await confirmarNoBanco(batch.commit());
+        }
+      }, novoSuperiorDosSubordinados);
       return { success: true as const, error: undefined };
     } catch (e: any) {
       return { success: false as const, error: mensagemDeErro(e, 'Erro ao excluir o usuário.') };

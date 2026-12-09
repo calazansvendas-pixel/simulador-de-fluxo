@@ -11,7 +11,8 @@ export type EstadoDosLiberados =
 export type LeitorDeDocumento = (id: string) => Promise<Record<string, unknown> | null>;
 
 // Sobe a árvore de `superior_id` até a primeira trava manual; sem nenhuma, vale o padrão do cargo
-// de quem está no topo. Qualquer falha de leitura é propagada (nunca vira "sem restrição").
+// de quem está no topo. Qualquer falha de leitura é propagada (nunca vira "sem restrição"), e um
+// perfil que não existe mais na cadeia (superior excluído) não libera nenhum empreendimento.
 export async function resolverEmpreendimentosLiberados(
   usuarioId: string,
   lerPerfil: LeitorDeDocumento,
@@ -20,7 +21,7 @@ export async function resolverEmpreendimentosLiberados(
   let atualId: string | null = usuarioId;
   for (let profundidade = 0; atualId && profundidade < 20; profundidade++) {
     const dados = await lerPerfil(atualId);
-    if (!dados) return null;
+    if (!dados) return [];
     if (dados.empreendimentos_liberados != null) return dados.empreendimentos_liberados as string[];
     if (!dados.superior_id) {
       const padrao = await lerPadraoDoCargo(String(dados.cargo));

@@ -11,6 +11,8 @@ interface FichaMorarActionBarProps {
   onSaveSimulation: () => void;
   isSavingSimulation: boolean;
   onOpenPdfExport: () => void;
+  // Motivo que impede Salvar e PDF (sem unidade válida); null libera.
+  bloqueio?: string | null;
   // Painel lateral estreito: cliente/imobiliária empilhados e botões em linha logo abaixo.
   vertical?: boolean;
   // Se informado (painel lateral), exibe o botão Voltar como primeiro dos botões de ação.
@@ -34,6 +36,7 @@ export const FichaMorarActionBar: React.FC<FichaMorarActionBarProps> = ({
   onSaveSimulation,
   isSavingSimulation,
   onOpenPdfExport,
+  bloqueio,
   vertical = false,
   onBack,
   entregaChaves
@@ -103,9 +106,9 @@ export const FichaMorarActionBar: React.FC<FichaMorarActionBarProps> = ({
       <button
         type="button"
         onClick={onSaveSimulation}
-        disabled={isSavingSimulation}
+        disabled={isSavingSimulation || !!bloqueio}
         className={`${actionButtonClass} bg-emerald-50 hover:bg-emerald-100 text-emerald-700`}
-        title="Salvar proposta/simulação no banco Firestore"
+        title={bloqueio || 'Salvar proposta/simulação no banco Firestore'}
       >
         {isSavingSimulation ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
         <span>{isSavingSimulation ? 'Salvando...' : 'Salvar'}</span>
@@ -113,8 +116,9 @@ export const FichaMorarActionBar: React.FC<FichaMorarActionBarProps> = ({
       <button
         type="button"
         onClick={onOpenPdfExport}
+        disabled={!!bloqueio}
         className={`${actionButtonClass} bg-morar-50 hover:bg-morar-100 text-morar-700`}
-        title="Exportar Ficha Morar em PDF / Imprimir"
+        title={bloqueio || 'Exportar Ficha Morar em PDF / Imprimir'}
       >
         <Printer className="w-3 h-3" />
         <span>PDF</span>

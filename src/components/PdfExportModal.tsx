@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Calendar, FileText, Download, Loader2, AlertCircle } from 'lucide-react';
 import { formatarTelefoneBR } from '../utils/telefone';
+import { corDaBarra, temBarraAcimaDaPolitica } from '../utils/comprometimento';
 import { CommercialCondition, PdfExportSettings, Product, SimulationData } from '../types';
 import { formatCurrency, formatDateBr } from '../utils/formatters';
 import { waitForStyledPaint, captureStyledCanvas, inlineLiveStylesheets } from '../utils/pdfExport';
@@ -23,6 +24,7 @@ export interface PdfComprometimentoDatum {
   name: string;
   value: number;
   base: 'Imóvel' | 'Renda';
+  excede?: boolean;
 }
 
 interface PdfExportModalProps {
@@ -774,10 +776,10 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                         <BarChart data={pmComprometimentoData} layout="vertical" margin={{ top: 5, right: 42, left: 5, bottom: 5 }}>
                           <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="#e2e8f0" />
                           <XAxis type="number" hide />
-                          <YAxis dataKey="name" type="category" width={48} tick={{ fontSize: 9, fill: '#64748b', fontWeight: 'normal' }} axisLine={false} tickLine={false} />
+                          <YAxis dataKey="name" type="category" width={82} tick={{ fontSize: 9, fill: '#64748b', fontWeight: 'normal' }} axisLine={false} tickLine={false} />
                           <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={13} minPointSize={larguraMinimaBarra} isAnimationActive={false}>
                             {pmComprometimentoData.map((entry, idx) => (
-                              <Cell key={`pm-comp-pdf-${idx}`} fill={entry.base === 'Renda' ? '#0284c7' : '#7c3aed'} />
+                              <Cell key={`pm-comp-pdf-${idx}`} fill={corDaBarra(entry)} />
                             ))}
                             <LabelList dataKey="value" content={rotuloBarraDireita(9, (v) => `${v.toFixed(2)}%`)} />
                           </Bar>
@@ -787,6 +789,9 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                     <div className="flex items-center justify-center gap-3 text-[9.5px] font-medium text-slate-500 pt-1 border-t border-[rgba(226,232,240,0.6)]">
                       <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#7c3aed]" />% do Imóvel</span>
                       <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#0284c7]" />% da Renda</span>
+                      {temBarraAcimaDaPolitica(pmComprometimentoData) && (
+                        <span className="flex items-center gap-1 font-bold text-rose-700"><span className="w-2 h-2 rounded-full bg-[#e11d48]" />Acima da política</span>
+                      )}
                     </div>
                   </div>
                 ) : (

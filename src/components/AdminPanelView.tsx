@@ -22,6 +22,9 @@ interface AdminPanelViewProps {
 // aprovados — o Administrador pode ligar/desligar isso livremente depois.
 const CARGOS_COM_EQUIPE: Cargo[] = ['Administrador', 'Diretor', 'Gerente', 'Coordenador de Vendas'];
 
+// Opção explícita "sem superior" ao reatribuir os subordinados de quem será excluído.
+const SEM_SUPERIOR = '__sem_superior__';
+
 // Calcula, a partir da lista já carregada em memória, todos os descendentes
 // (diretos e indiretos) de um usuário — usado só para não deixar o próprio
 // Administrador escolher, sem querer, um superior que criaria um ciclo na
@@ -92,6 +95,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ onShowToast, usu
   // modal fecha sozinho quando o cadastro sai da lista ao ser aprovado/recusado).
   const [verCadastroId, setVerCadastroId] = useState<string | null>(null);
   const [confirmandoExclusao, setConfirmandoExclusao] = useState<string | null>(null);
+  // Novo superior dos subordinados de quem será excluído: '' = ainda não escolhido.
+  const [superiorDosOrfaos, setSuperiorDosOrfaos] = useState<string>('');
 
   // Filtro de "Cadastros pendentes" e de "Usuários ativos" — independentes um
   // do outro, mesmo padrão rascunho/aplicado (só filtra de fato ao clicar em
@@ -385,8 +390,16 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ onShowToast, usu
       setConfirmandoExclusao(null);
       return;
     }
+    const temSubordinados = ativos.some(s => s.superiorId === u.id);
+    if (temSubordinados && !superiorDosOrfaos) {
+      onShowToast('Escolha o novo superior dos subordinados antes de excluir.');
+      return;
+    }
     setProcessandoId(u.id);
-    const res = await authService.excluirUsuario(u.id);
+    const res = await authService.excluirUsuario(
+      u.id,
+      temSubordinados ? (superiorDosOrfaos === SEM_SUPERIOR ? null : superiorDosOrfaos) : undefined
+    );
     setProcessandoId(null);
     setConfirmandoExclusao(null);
     if (res.success) {
@@ -394,7 +407,23 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ onShowToast, usu
       carregar();
     } else {
       onShowToast(`Erro ao excluir: ${res.error || 'erro desconhecido'}`);
+      carregar(); // parte dos subordinados pode já ter sido reatribuída
     }
+  };
+
+  // Exclusão de quem tem subordinados diretos: pede o novo superior deles antes.
+  const alvoExclusao = ativos.find(u => u.id === confirmandoExclusao);
+  const orfaos = alvoExclusao ? ativos.filter(u => u.superiorId === alvoExclusao.id) : [];
+  const candidatosAHerdar = alvoExclusao
+    ? (() => {
+        const abaixo = descendentesDe(alvoExclusao.id, ativos);
+        return superioresDisponiveis.filter(s => s.id !== alvoExclusao.id && !abaixo.has(s.id));
+      })()
+    : [];
+  const abrirExclusao = (u: PerfilUsuario) => {
+    // Sugere o superior de quem sai; sem ele, a escolha fica em aberto.
+    setSuperiorDosOrfaos(superioresDisponiveis.some(s => s.id === u.superiorId) ? u.superiorId! : '');
+    setConfirmandoExclusao(u.id);
   };
 
   const descendentesDoEditando = editando ? descendentesDe(editando.id, ativos) : new Set<string>();
@@ -1082,7 +1111,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ onShowToast, usu
                           )}
                         </div>
                       </td>
-                      <td className="px-2 py-3 text-slate-600 whitespace-normal break-words align-top">{superior ? `${superior.nomeCompleto} — ${superior.cargo}` : '—'}</td>
+                      <td className="px-2 py-3 text-slate-600 whitespace-normal break-words align-top">{superior ? `${superior.nomeCompleto} — ${superior.cargo}` : u.superiorId && !erroAtivos ? <span className="text-rose-600 font-semibold">Superior excluído: reatribua</span> : '—'}</td>
                       <td className="px-2 py-3 align-top">
                         <span className={`px-2 py-0.5 rounded-full font-bold ${u.status === 'ativo' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
                           {u.status === 'ativo' ? 'Ativo' : 'Pausado'}
@@ -1115,7 +1144,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ onShowToast, usu
                         })()}
                       </td>
                       <td className="px-4 py-3 align-top">
-                        {confirmandoExclusao === u.id ? (
+                        {confirmandoExclusao === u.id && !ativos.some(s => s.superiorId === u.id) ? (
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="text-rose-600 font-semibold">Excluir esta conta?</span>
                             <button
@@ -1158,7 +1187,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ onShowToast, usu
                                   <button
                                     type="button"
                                     disabled={bloqueado}
-                                    onClick={() => setConfirmandoExclusao(u.id)}
+                                    onClick={() => abrirExclusao(u)}
                                     className="px-2 py-1.5 border border-slate-300 text-slate-500 hover:border-rose-300 hover:text-rose-600 font-bold rounded-lg flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-slate-300 disabled:hover:text-slate-500"
                                     title={bloqueado ? 'Administradores não podem ser excluídos por aqui' : 'Excluir conta'}
                                   >
@@ -1432,6 +1461,53 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ onShowToast, usu
       )}
 
       {/* MODAL: TRANSFERIR PROPRIEDADE */}
+      {alvoExclusao && orfaos.length > 0 && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="titulo-excluir-superior"
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in"
+          onClick={(e) => { if (e.target === e.currentTarget) setConfirmandoExclusao(null); }}
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <h3 id="titulo-excluir-superior" className="text-base font-bold text-slate-900">
+              Excluir a conta de {alvoExclusao.nomeCompleto}?
+            </h3>
+            <p className="text-xs font-medium text-slate-600">
+              {orfaos.length} pessoa(s) respondem direto a esta conta: <strong>{orfaos.slice(0, 8).map(o => o.nomeCompleto).join(', ')}{orfaos.length > 8 ? ` e mais ${orfaos.length - 8}` : ''}</strong>.
+              Escolha o novo superior delas. Os empreendimentos liberados que vinham desta conta passam a seguir a nova hierarquia.
+            </p>
+            <label className="block text-xs font-bold text-slate-700 space-y-1">
+              <span>Novo superior dos subordinados</span>
+              <select
+                value={superiorDosOrfaos}
+                onChange={(e) => setSuperiorDosOrfaos(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-xs bg-white font-medium"
+              >
+                <option value="">-- Escolher --</option>
+                {candidatosAHerdar.map(s => (
+                  <option key={s.id} value={s.id}>{s.nomeCompleto} — {s.cargo}</option>
+                ))}
+                <option value={SEM_SUPERIOR}>Sem superior (vale o padrão do cargo de cada um)</option>
+              </select>
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setConfirmandoExclusao(null)} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs cursor-pointer">
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={!superiorDosOrfaos || processandoId === alvoExclusao.id}
+                onClick={() => confirmarExcluir(alvoExclusao)}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Reatribuir e excluir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {transferindo && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in" onClick={(e) => { if (e.target === e.currentTarget) setTransferindo(false); }}>
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-6 space-y-4">
