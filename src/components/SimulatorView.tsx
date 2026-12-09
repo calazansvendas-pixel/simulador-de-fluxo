@@ -399,6 +399,12 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
                 </div>
               )}
 
+              {statusLiberados === 'ok' && politicasCarregadas && (products || []).length === 0 && (
+                <div role="status" className="text-xs font-semibold rounded-lg border border-amber-300 bg-amber-50 text-amber-900 p-3 text-center">
+                  Nenhum empreendimento está liberado para o seu usuário. Fale com o Administrador.
+                </div>
+              )}
+
               <div className={statusLiberados !== 'ok' ? 'hidden' : undefined}>
                 <select
                   value={selectedProdId}

@@ -203,6 +203,11 @@ service cloud.firestore {
       allow create, update, delete: if podeImportarTabela() || podeEditarPoliticas();
     }
 
+    // Reserva por empreendimento: só uma importação (ou exclusão de tabela) por vez.
+    match /travas_importacao/{id} {
+      allow read, create, update, delete: if podeImportarTabela() || podeEditarPoliticas();
+    }
+
     // --- Simulações ----------------------------------------------------------
     // Cada um vê as próprias; Administrador vê todas; quem tem "ver propostas da
     // equipe" também vê as de quem está abaixo (via `ancestrais_criador`, a

@@ -13,6 +13,7 @@ import {
 import { ActiveTab, Cargo, CommercialCondition, NegociacaoSnapshot, PdfConditionKind, Product, SelectedUnit, SimulacaoReaberta, SimulationData, TelaVisibilitySettings } from '../types';
 import { formatCurrency, formatArea, parseCurrency, formatDeliveryText, isTabelaVencida, isTabelaFutura, formatDateBr, formatDateMonthYear, formatMesAno, indiceMesDeDataIso, indiceMesDeTexto, getTodayLocalISO } from '../utils/formatters';
 import { isentoNoSegundoImovel } from '../utils/colunasDaTabela';
+import { motivoSemUnidadeValida } from '../utils/unidadeValida';
 import { ensureProductConditions, itbiNegociado, calculateMorarFlowEngine, resolverDescontoEComissaoApartada, resolverTetoAtoComDesconto, resolveConditionForTorre, resolveConditionForUnit, isApenasFaseObra, resolverDescontoConstrutora, resolverCartaNaMangaMaximo, isCartaNaMangaHabilitada, getConditionKind } from '../utils/calculations';
 import { DEFAULT_TELA_VISIBILITY_SETTINGS } from '../utils/telaVisibility';
 import { useExportacaoPdf } from '../hooks/useExportacaoPdf';
@@ -2190,6 +2191,11 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
     return null;
   };
 
+  // Sem unidade válida não há o que salvar nem exportar (utils/unidadeValida.ts).
+  const motivoSemUnidade = motivoSemUnidadeValida({
+    tabelaVencida, tabelaFutura, carregando: !dbUnitsLoaded, unidadeEncontrada: hasUnitSelected, preco: parseCurrency(matchingRow?.preco_tabela ?? 0)
+  });
+
   const [isSavingSimulation, setIsSavingSimulation] = useState<boolean>(false);
 
   // Snapshot COMPLETO da negociação (campo `negociacao_snapshot`): tudo que o corretor pode editar nesta ficha,
@@ -2320,7 +2326,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
   const salvarDeNovoRef = useRef<boolean>(false);
   const persistirRef = useRef<(silencioso: boolean) => Promise<void>>(async () => {});
   const persistirSimulacao = async (silencioso: boolean): Promise<void> => {
-    if (!currentProd) return;
+    if (!currentProd || motivoSemUnidade) return;
     if (salvandoRef.current) {
       if (silencioso) { salvarDeNovoRef.current = true; return; }
       await salvandoRef.current;
@@ -2478,7 +2484,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
     }
 
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    if (!currentProd || !hasUnitSelected || !isSimulationComplete) return;
+    if (!currentProd || motivoSemUnidade || !isSimulationComplete) return;
 
     autoSaveTimerRef.current = setTimeout(() => {
       persistirSimulacao(true);
@@ -2492,7 +2498,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
     currentProd?.id, currentCond?.id, selectedTorre, selectedUnidade, hasUnitSelected, isSimulationComplete,
     simulationData, income, price, evaluation, itbiValTabela, valorTotalITBI, maxFinancEfetivo, subsidyEfetivo, fgtsEfetivo,
     valorAtoEfetivo, descontoAto, atoITBIValidado, totalFaseObraComITBI, totalFasePosComITBI,
-    comissaoApartadaValor, comissaoApartadaParcelasQtd, negociacaoSnapshotJson
+    comissaoApartadaValor, comissaoApartadaParcelasQtd, negociacaoSnapshotJson, motivoSemUnidade
   ]);
 
   if (!isSimulationComplete) {
@@ -2561,7 +2567,8 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
           onLimpar={handleResetFicha}
           onSaveSimulation={handleSaveSimulation}
           isSavingSimulation={isSavingSimulation}
-          onOpenPdfExport={abrirExportacao}
+          onOpenPdfExport={() => { if (!motivoSemUnidade) abrirExportacao(); }}
+          bloqueio={motivoSemUnidade}
         />
 
         <FichaMorarTopBar

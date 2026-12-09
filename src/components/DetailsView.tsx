@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { redistribuirParcelamentoMorar, redistribuirPorPasso, reequilibrarParcelamentoMorar, aplicarDestinoParcelamentoMorar, PmContexto, PmDestino } from '../utils/parcelamentoMorarRedistribuicao';
+import { redistribuirParcelamentoMorar, redistribuirPorPasso, reequilibrarParcelamentoMorar, aplicarDestinoParcelamentoMorar, exigirAlocacaoTotal, destinosDisponiveis, diferencaNaoAlocada, atoParaGravar, atoDaSimulacaoSalva, PmContexto, PmDestino } from '../utils/parcelamentoMorarRedistribuicao';
+import { corDaBarra, temBarraAcimaDaPolitica, barrasDoPosObra } from '../utils/comprometimento';
 import { PainelFinanciamento } from './PainelFinanciamento';
 import { ArrowLeft, RotateCcw, KeyRound, FileCheck2, Check, Coins, AlertTriangle, FileSpreadsheet, PieChart, Printer, ChevronDown, Save, Loader2, HandCoins, Phone } from 'lucide-react';
 import { formatarTelefoneBR } from '../utils/telefone';
@@ -9,6 +10,8 @@ import { ActiveTab, Cargo, CommercialCondition, NegociacaoSnapshot, Product, Sel
 import { formatCurrency, formatArea, parseCurrency, formatDateMonthYear, formatDeliveryText, formatForEdit, isTabelaVencida, isTabelaFutura, formatDateBr, getTodayLocalISO } from '../utils/formatters';
 import { isentoNoSegundoImovel } from '../utils/colunasDaTabela';
 import { calculatePolicyRiskValues, ensureProductConditions, calcularParcelaPrice, resolveConditionForTorre, resolverDescontoConstrutora, resolverCartaNaMangaMaximo, isCartaNaMangaHabilitada, resolverTetoAtoComDesconto, resolverTetoAtoComDescontoEComissao, getConditionKind, isApenasFaseObra, calcularParcelamentoMorar, calcularDescontoAtoPremiado, ATO_PREMIADO_PCT_PADRAO, monthsBetweenDates, subtractMonthsFromDate, vencimentoDasChaves, inicioDoPosObra, contarSemestraisJunhoDezembro, gerarDatasSemestrais, ConditionKind } from '../utils/calculations';
+import { motivoSemUnidadeValida } from '../utils/unidadeValida';
+import { DescontosDaFicha, desfazerDescontos } from '../utils/descontosDaFicha';
 import { itbiParcelavelNoTeto, extraNoAtoPorTravaDaParcela } from '../utils/bancoDireto';
 import { CONDICOES_APP } from '../config/telasApp';
 import { CLASSE_BOTAO_APARTAR_ATIVO, CLASSE_BOTAO_APARTAR_INATIVO, CONDICOES_BASE, ROTULO_CONDICAO_BASE, condicaoAlternadaComissao, condicaoBaseDe, isComissaoApartadaKind, telaDaCondicao } from '../utils/condicoesBase';
@@ -284,7 +287,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   // Cadeados do fluxo do Parcelamento Morar: 'ato' | 'mensal' | 'sem-<idx>' | 'chaves' | 'pos' → true = travado.
   const [pmLocks, setPmLocks] = useState<Record<string, boolean>>({});
   // Diminuição sem margem automática: aguarda o corretor escolher para onde vai a diferença.
-  const [pmDestinoPendente, setPmDestinoPendente] = useState<{ origem: string; valores: Record<string, number>; diferenca: number; modo: 'jogar' | 'descontar'; travar?: boolean } | null>(null);
+  const [pmDestinoPendente, setPmDestinoPendente] = useState<{ origem: string; valores: Record<string, number>; diferenca: number; modo: 'jogar' | 'descontar'; travar?: boolean; desfazer?: () => void; base?: Record<string, number> } | null>(null);
   // Data de cada intermediária semestral, editável individualmente (índice ->
   // "YYYY-MM"). Quando não há override, usa a data sugerida automaticamente.
   const [pmSemestralDatasManual, setPmSemestralDatasManual] = useState<Record<number, string>>({});
@@ -839,6 +842,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     parcelaMinimaSemestral: currentCond?.pmParcelaMinimaSemestral ?? 200,
     parcelaMinimaPosObra: currentCond?.pmParcelaMinimaPosObra ?? 200,
     mensaisAntecipadas: pmMensaisAntecipadas,
+    atoTravado: !!pmLocks['ato'] && !pmIsAVistaActive,
     chavesHabilitada: pmIsAVistaActive ? false : pmChavesEnabled,
     atoPremiadoPct: currentCond?.atoPremiadoPct
   };
@@ -888,10 +892,9 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     { chave: 'pos', valor: pm.valorPosObraTotal, ativo: pm.qtdParcelasPosObra > 0 && !pmObraReduzida && !pmApenasFaseObra }
   ] : [];
 
-  // O motor guarda o Ato ANTES de absorver a 1ª/2ª Mensal (valAtoManual = Ato exibido + antecipadas).
-  const pmGravarAto = (exibido: number) => {
-    const d = r2(Math.max(0, exibido));
-    setValAtoManual(d >= pm.sinalMinimoCalculado ? r2(d + pmMensaisAntecipadas) : d);
+  // `travado` = como o cadeado do Ato vai ficar depois desta gravação (ver atoParaGravar).
+  const pmGravarAto = (exibido: number, travado: boolean = !!pmLocks['ato']) => {
+    setValAtoManual(atoParaGravar(exibido, pmMensaisAntecipadas, travado, pm.sinalMinimoCalculado));
   };
 
   const pmAplicarValorBloco = (chave: string, total: number) => {
@@ -946,7 +949,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   // Grava todos os blocos ativos e o Ato de uma vez e fecha o cadeado de quem foi editado.
   const pmAplicarValores = (valores: Record<string, number>, travar: string, fecharCadeado = true) => {
     pmBlocos.filter(b => b.ativo && b.chave !== 'ato').forEach(b => pmAplicarValorBloco(b.chave, valores[b.chave] ?? b.valor));
-    pmGravarAto(valores.ato ?? pm.atoEfetivo);
+    pmGravarAto(valores.ato ?? pm.atoEfetivo, travar === 'ato' ? fecharCadeado : !!pmLocks['ato']);
     setPmLocks(prev => ({ ...prev, [travar]: fecharCadeado }));
   };
 
@@ -961,61 +964,163 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     return totalAcima || parcelaAcima;
   })();
 
-  const pmEditarBloco = (chave: string, novoTotal: number, porPasso = false, travar = true) => {
-    const res = porPasso
+  const pmEditarBloco = (chave: string, novoTotal: number, porPasso = false, travar = true, desfazer?: () => void) => {
+    const res = exigirAlocacaoTotal(pmContexto(), porPasso
       ? redistribuirPorPasso(pmContexto(), chave, novoTotal, pmMsgPisoSinal)
-      : redistribuirParcelamentoMorar(pmContexto(), chave, novoTotal, pmMsgPisoSinal);
+      : redistribuirParcelamentoMorar(pmContexto(), chave, novoTotal, pmMsgPisoSinal), chave);
     if (res.aviso) onShowToast?.(res.aviso);
     if (res.tipo === 'bloqueado') return;
     if (res.tipo === 'modal') {
-      setPmDestinoPendente({ origem: chave, valores: res.valores, diferenca: res.diferenca, modo: res.modo, travar });
+      setPmDestinoPendente({ origem: chave, valores: res.valores, diferenca: res.diferenca, modo: res.modo, travar, desfazer, base: res.base });
       return;
     }
     pmAplicarValores(res.valores, chave, travar);
   };
 
+  // Contexto de onde a janela parte: o fluxo atual ou o plano quase fechado que ficou pendente.
+  const pmContextoDe = (base?: Record<string, number>): PmContexto => {
+    const ctx = pmContexto();
+    return base ? { ...ctx, blocos: ctx.blocos.map(b => ({ ...b, valor: base[b.chave] ?? b.valor })) } : ctx;
+  };
+
   // Resolve o modal: força a diferença no destino escolhido e aplica tudo junto (Ato incluso).
+  // Enquanto sobrar diferença nada é aplicado: a janela continua aberta pedindo o destino do resto.
   const pmConfirmarDestino = (destino: PmDestino) => {
     const pend = pmDestinoPendente;
     if (!pend) return;
+    const ctx = pmContextoDe(pend.base);
+    const res = aplicarDestinoParcelamentoMorar(ctx, pend.valores, pend.origem, pend.modo, pend.diferenca, destino);
+    const sobra = diferencaNaoAlocada(ctx, res.valores);
+    if (Math.abs(sobra) >= 0.005) {
+      const atuais: Record<string, number> = Object.fromEntries(ctx.blocos.map(b => [b.chave, b.valor]));
+      if (pend.origem in atuais) atuais[pend.origem] = pend.valores[pend.origem] ?? atuais[pend.origem];
+      if (Math.abs(sobra) < Math.abs(diferencaNaoAlocada(ctx, atuais)) - 0.001) {
+        setPmDestinoPendente({ ...pend, valores: res.valores, base: res.valores, diferenca: Math.abs(sobra), modo: sobra > 0 ? 'jogar' : 'descontar' });
+        return;
+      }
+      // 1 ou 2 centavos podem ser impossíveis pelo arredondamento do Desconto Ato; acima disso, escolha outro.
+      if (Math.abs(sobra) > 0.02) { onShowToast?.('Esse campo não consegue receber a diferença. Escolha outro destino ou cancele.'); return; }
+    }
     setPmDestinoPendente(null);
-    const res = aplicarDestinoParcelamentoMorar(pmContexto(), pend.valores, pend.origem, pend.modo, pend.diferenca, destino);
     if (res.aviso) onShowToast?.(res.aviso);
-    pmAplicarValores(res.valores, pend.origem, pend.travar !== false);
+    // 'fluxo' = a janela veio de um reequilíbrio, não de um campo: só o cadeado do Ato é preservado.
+    pmAplicarValores(res.valores, pend.origem === 'fluxo' ? 'ato' : pend.origem, pend.travar !== false);
   };
 
-  // Ligar/desligar um desconto muda o total a fechar, mas as parcelas já ajustadas ficam com valor fixo:
-  // no render seguinte (já com o preço/desconto novo) a diferença é distribuída entre as de cadeado aberto.
-  // Só os cliques nos descontos pedem isso — reabrir uma simulação salva mantém os valores gravados.
+  // Mudar prazos, ligar/desligar um desconto, uma Semestral ou a Parcela Chaves faz o fluxo deixar de fechar, e as parcelas
+  // já ajustadas ficam com valor fixo: no render seguinte (já com o estado novo) a diferença é distribuída entre
+  // as de cadeado aberto. Só esses cliques pedem isso — reabrir uma simulação salva mantém os valores gravados.
   const pmReequilibrarRef = useRef<boolean>(false);
+  // Como voltar ao estado de antes do último clique, se o usuário cancelar a escolha de destino.
+  const pmDesfazerRef = useRef<(() => void) | undefined>(undefined);
+  // Chamado no próprio clique: os valores ainda são os de antes da troca.
+  const pmPedirReequilibrio = (desfazer: () => void) => {
+    pmDesfazerRef.current = desfazer;
+    pmReequilibrarRef.current = true;
+  };
+  const pmLembrarDescontos = () => {
+    const anterior: DescontosDaFicha = { atoPremiado: isAtoPremiadoEnabled, construtora: descontoConstrutoraAtivo, cartaNaManga, cartaNaMangaAtiva };
+    pmPedirReequilibrio(() => desfazerDescontos(anterior, {
+      atoPremiado: setIsAtoPremiadoEnabled,
+      construtora: setDescontoConstrutoraAtivo,
+      cartaNaManga: setCartaNaManga,
+      cartaNaMangaAtiva: setCartaNaMangaAtiva
+    }));
+  };
+  const pmTemAjusteManual = () => valAtoManual !== null || pmMensalObraValorManual !== null || pmChavesValorManual !== null
+    || pmPosObraValorManual !== null || Object.keys(pmSemestralValorManual).length > 0;
+  // Com o fluxo já ajustado, a parcela desmarcada guarda o valor que tinha: ao ser remarcada volta com ele
+  // (no automático voltaria zerada, porque as demais já ocupam todo o saldo).
+  const pmAlternarSemestral = (idx: number, ativa: boolean) => {
+    const anteriores = pmSemestralIndividualEnabled;
+    const valoresAnteriores = pmSemestralValorManual;
+    pmPedirReequilibrio(() => {
+      setPmSemestralIndividualEnabled(anteriores);
+      setPmSemestralValorManual(valoresAnteriores);
+    });
+    const rank = pmSemestraisEnabledIdxs.indexOf(idx);
+    if (!ativa && rank >= 0 && pmTemAjusteManual()) {
+      setPmSemestralValorManual({ ...valoresAnteriores, [idx]: pm.valoresSemestrais[rank] || 0 });
+    }
+    setPmSemestralIndividualEnabled({ ...anteriores, [idx]: ativa });
+  };
+  const pmAlternarChaves = (ativa: boolean) => {
+    const valorAnterior = pmChavesValorManual;
+    pmPedirReequilibrio(() => {
+      setPmChavesEnabled(!ativa);
+      setPmChavesValorManual(valorAnterior);
+    });
+    if (!ativa && pmTemAjusteManual()) setPmChavesValorManual(pm.valorChaves);
+    setPmChavesEnabled(ativa);
+  };
+  const pmAlterarMesesObra = (qtd: number | null) => {
+    if (qtd === pmMesesObraManual) return;
+    const obraAnterior = pmMesesObraManual;
+    pmPedirReequilibrio(() => setPmMesesObraManual(obraAnterior));
+    setPmMesesObraManual(qtd);
+  };
+  const pmAlterarMesesPosObra = (qtd: number | null) => {
+    const nova = qtd === null ? null : Math.min(pmMaxPosObraMeses, qtd);
+    // + no Pós-Obra com a Obra reduzida: a Obra volta ao prazo máximo e o Pós-Obra segue normal
+    const restauraObra = (qtd ?? 0) > 0 && pmObraReduzida;
+    if (nova === pmQtdPosObraManual && !restauraObra) return;
+    const obraAnterior = pmMesesObraManual;
+    const posAnterior = pmQtdPosObraManual;
+    pmPedirReequilibrio(() => {
+      setPmMesesObraManual(obraAnterior);
+      setPmQtdPosObraManual(posAnterior);
+    });
+    if (restauraObra) setPmMesesObraManual(null);
+    setPmQtdPosObraManual(nova);
+  };
+  // Antes de devolver um campo ao automático (ou destravar o Ato): guarda valores e cadeados para o Cancelar.
+  const pmLembrarValores = () => {
+    const foto = { travas: pmLocks, ato: valAtoManual, mensal: pmMensalObraValorManual, chaves: pmChavesValorManual, pos: pmPosObraValorManual, semestrais: pmSemestralValorManual };
+    pmPedirReequilibrio(() => {
+      setPmLocks(foto.travas);
+      setValAtoManualRaw(foto.ato);
+      setPmMensalObraValorManual(foto.mensal);
+      setPmChavesValorManual(foto.chaves);
+      setPmPosObraValorManual(foto.pos);
+      setPmSemestralValorManual(foto.semestrais);
+    });
+  };
+  // 1ª/2ª Mensal: o valor de antes é guardado ao entrar no campo; a redistribuição roda ao sair dele.
+  const pmMensalAntesRef = useRef<{ primeira: number; segunda: number }>({ primeira: 0, segunda: 0 });
+  const pmCancelarDestino = () => {
+    pmDestinoPendente?.desfazer?.();
+    setPmDestinoPendente(null);
+  };
   useEffect(() => {
     if (!pmReequilibrarRef.current) return;
     pmReequilibrarRef.current = false;
-    const temAjusteManual = valAtoManual !== null || pmMensalObraValorManual !== null || pmChavesValorManual !== null
-      || pmPosObraValorManual !== null || Object.keys(pmSemestralValorManual).length > 0;
     // Sem ajuste manual o motor já recalcula tudo sozinho; no Pgtº à vista o Ato quita o total.
-    if (!isParcelamentoMorar || !hasUnitSelected || pmIsAVistaActive || !temAjusteManual) return;
-    const res = reequilibrarParcelamentoMorar(pmContexto());
-    if (res?.tipo === 'aplicar') pmAplicarValores(res.valores, 'ato', !!pmLocks['ato']);
+    if (!isParcelamentoMorar || !hasUnitSelected || pmIsAVistaActive || !pmTemAjusteManual()) return;
+    const res = exigirAlocacaoTotal(pmContexto(), reequilibrarParcelamentoMorar(pmContexto()), 'fluxo');
+    if (res?.tipo === 'aplicar') {
+      if (res.aviso) onShowToast?.(res.aviso);
+      pmAplicarValores(res.valores, 'ato', !!pmLocks['ato']);
+    }
     else if (res?.tipo === 'modal') {
-      setPmDestinoPendente({ origem: 'ato', valores: res.valores, diferenca: res.diferenca, modo: res.modo, travar: !!pmLocks['ato'] });
+      setPmDestinoPendente({ origem: 'fluxo', valores: res.valores, diferenca: res.diferenca, modo: res.modo, travar: !!pmLocks['ato'], desfazer: pmDesfazerRef.current, base: res.base });
     }
   });
 
   // Troca de desconto que muda o preço (Construtora / Carta na Manga). No Parcelamento Morar o Ato é
   // mantido e as parcelas se ajustam; nas demais condições o Ato volta ao sugerido para o preço novo.
   const ajustarAposMudarDesconto = () => {
-    if (isParcelamentoMorar) pmReequilibrarRef.current = true;
+    if (isParcelamentoMorar) pmLembrarDescontos();
     else setValAtoManual(null);
   };
 
   const alternarAtoPremiado = (ativo: boolean) => {
-    pmReequilibrarRef.current = true;
+    pmLembrarDescontos();
     setIsAtoPremiadoEnabled(ativo);
   };
 
   // Limpar o campo (null) devolve o bloco ao automático e abre o cadeado dele.
   const pmLimparBloco = (chave: string) => {
+    pmLembrarValores();
     setPmLocks(prev => ({ ...prev, [chave]: false }));
     if (chave === 'ato') setValAtoManual(null);
     else if (chave === 'mensal') setPmMensalObraValorManual(null);
@@ -1046,19 +1151,28 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       onShowToast?.('Ato restaurado para o valor sugerido.');
       return;
     }
+    const travaAnterior = !!pmLocks['ato'];
+    if (pmAtoNoSugerido) { pmLembrarValores(); setPmLocks(prev => ({ ...prev, ato: false })); setValAtoManual(null); return; }
+    const atoAnterior = valAtoManual;
+    // Abrindo o cadeado, o valor guardado passa para a forma de Ato aberto (o exibido não muda).
+    if (travaAnterior) pmGravarAto(pm.atoEfetivo, false);
     setPmLocks(prev => ({ ...prev, ato: false }));
-    if (pmAtoNoSugerido) { setValAtoManual(null); return; }
-    pmEditarBloco('ato', pmAtoSugerido, false, false);
+    pmEditarBloco('ato', pmAtoSugerido, false, false, () => {
+      setValAtoManualRaw(atoAnterior);
+      setPmLocks(prev => ({ ...prev, ato: travaAnterior }));
+    });
   };
 
   const pmAlternarTrava = (chave: string) => {
     if (pmLocks[chave]) {
+      if (chave === 'ato') pmLembrarValores();
       setPmLocks(prev => ({ ...prev, [chave]: false }));
       if (chave === 'ato') setValAtoManual(null);
       return;
     }
     const b = pmBlocos.find(x => x.chave === chave);
-    if (b) pmAplicarValorBloco(chave, b.valor); // congela o valor atual (o Ato vai pela convenção do motor)
+    // congela o valor atual (o Ato é guardado já como travado)
+    if (b) { if (chave === 'ato') pmGravarAto(b.valor, true); else pmAplicarValorBloco(chave, b.valor); }
     setPmLocks(prev => ({ ...prev, [chave]: true }));
   };
 
@@ -1079,7 +1193,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   // desconto do Ato Premiado (price - pm.descontoAtoPremiado) — o mesmo
   // "Valor Utilizado" que o motor de cálculo usa internamente como base de
   // todos os tetos percentuais dos blocos de imóvel.
-  const pmComprometimentoData: { name: string; value: number; base: 'Imóvel' | 'Renda' }[] = [];
+  const pmComprometimentoData: { name: string; value: number; base: 'Imóvel' | 'Renda'; excede?: boolean }[] = [];
   if (isParcelamentoMorar) {
     const pmValorImovelBase = Math.max(0, price - pm.descontoAtoPremiado);
     pmComprometimentoData.push({
@@ -1090,31 +1204,34 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       base: 'Imóvel'
     });
     if (pm.nMensaisObra > 0) {
-      pmComprometimentoData.push({ name: 'Mensais', value: pm.pctRendaMensalObra, base: 'Renda' });
+      pmComprometimentoData.push({ name: 'Mensais', value: pm.pctRendaMensalObra, base: 'Renda', excede: pm.excedeRiscoRenda });
     }
     pmSemestraisEnabledIdxs.forEach((_, rank) => {
       pmComprometimentoData.push({
         name: `Inter ${rank + 1}`,
         value: pmValorImovelBase > 0 ? ((pm.valoresSemestrais[rank] || 0) / pmValorImovelBase) * 100 : 0,
-        base: 'Imóvel'
+        base: 'Imóvel',
+        excede: (pm.valoresSemestrais[rank] || 0) > pmTetoSemestral + 0.01
       });
     });
     if (pmChavesEnabled && pm.valorChaves > 0) {
       pmComprometimentoData.push({
         name: 'Chaves',
         value: pmValorImovelBase > 0 ? (pm.valorChaves / pmValorImovelBase) * 100 : 0,
-        base: 'Imóvel'
+        base: 'Imóvel',
+        excede: pm.valorChaves > pmTetoChaves + 0.01
       });
     }
-    if (pm.qtdParcelasPosObra > 0) {
-      pmComprometimentoData.push({
-        name: 'Pós-Obra',
-        // Soma de TODAS as parcelas de pós-obra (não apenas uma), sobre a
-        // mesma base líquida do Ato Premiado.
-        value: pmValorImovelBase > 0 ? (pm.valorPosObraTotal / pmValorImovelBase) * 100 : 0,
-        base: 'Imóvel'
-      });
-    }
+    // Total sobre o Imóvel (soma de TODAS as parcelas) e parcela mensal sobre a Renda.
+    pmComprometimentoData.push(...barrasDoPosObra({
+      qtdParcelas: pm.qtdParcelasPosObra,
+      total: pm.valorPosObraTotal,
+      parcela: pm.valorPosObraParcela,
+      valorImovel: pmValorImovelBase,
+      tetoTotal: pmValorUtilizado * ((currentCond?.pmRiscoProSolutoPosObraPct ?? 5) / 100),
+      renda: income,
+      pctRendaMax: currentCond?.riscoRendaPct ?? 40
+    }));
   }
 
   // Lista das intermediárias semestrais habilitadas, com data e valor, para
@@ -1599,6 +1716,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
 
   // Gatilho executado exclusivamente ao término da digitação da 1ª Mensal 30d (onBlur ou Enter)
   const handleFinishParc2Edit = (rawText: string) => {
+    if (isParcelamentoMorar) { const antes = pmMensalAntesRef.current.primeira; pmPedirReequilibrio(() => setValParc2(antes)); }
     setIsEditingParc2(false);
     const parsed = parseFlexibleCurrency(rawText);
 
@@ -1630,6 +1748,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
 
   // Gatilho executado exclusivamente ao término da digitação da 2ª Mensal 60d (onBlur ou Enter)
   const handleFinishParc3Edit = (rawText: string) => {
+    if (isParcelamentoMorar) { const antes = pmMensalAntesRef.current.segunda; pmPedirReequilibrio(() => setValParc3(antes)); }
     setIsEditingParc3(false);
     const parsed = parseFlexibleCurrency(rawText);
 
@@ -2058,6 +2177,11 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     !tabelaForaDaVigencia
   );
 
+  // Sem unidade válida não há o que salvar nem exportar (utils/unidadeValida.ts).
+  const motivoSemUnidade = motivoSemUnidadeValida({
+    tabelaVencida, tabelaFutura, carregando: !tabelasCarregadas, unidadeEncontrada: hasUnitSelected, preco: precoTabelaLista
+  });
+
   const [isSavingSimulation, setIsSavingSimulation] = useState<boolean>(false);
 
   // Snapshot COMPLETO da negociação (campo `negociacao_snapshot`): tudo que o corretor pode editar nesta ficha,
@@ -2116,6 +2240,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       qtd_pos_obra: pmQtdPosObraManual,
       pos_obra_valor: pmPosObraValorManual,
       travas: pmLocks,
+      ato_travado_sem_abatimento: true,
       apenas_fase_obra: pmApenasFaseObra
     } : null
   });
@@ -2202,7 +2327,8 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   const salvarDeNovoRef = useRef<boolean>(false);
   const persistirRef = useRef<(silencioso: boolean) => Promise<void>>(async () => {});
   const persistirSimulacao = async (silencioso: boolean): Promise<void> => {
-    if (!currentProd) return;
+    // Com a escolha de destino em aberto o fluxo não fecha: não grava.
+    if (!currentProd || motivoSemUnidade || pmDestinoPendente) return;
     if (salvandoRef.current) {
       if (silencioso) { salvarDeNovoRef.current = true; return; }
       await salvandoRef.current;
@@ -2375,6 +2501,12 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       setPmQtdPosObraManual(numOuNull(m.qtd_pos_obra));
       setPmPosObraValorManual(numOuNull(m.pos_obra_valor));
       setPmLocks(obj(m.travas));
+      setValAtoManualRaw(atoDaSimulacaoSalva(
+        numOuNull(a.valor_manual),
+        num(p.primeira_mensal_30d) + num(p.segunda_mensal_60d),
+        !!obj(m.travas).ato && !d.pagamento_avista_ativo,
+        !!m.ato_travado_sem_abatimento
+      ));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTorre, selectedUnidade, currentProd?.id, simulacaoReaberta]);
@@ -2396,7 +2528,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     }
 
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    if (!currentProd || !hasUnitSelected || !isSimulationComplete) return;
+    if (!currentProd || motivoSemUnidade || pmDestinoPendente || !isSimulationComplete) return;
 
     autoSaveTimerRef.current = setTimeout(() => {
       persistirSimulacao(true);
@@ -2410,7 +2542,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     currentProd?.id, currentCond?.id, selectedTorre, selectedUnidade, hasUnitSelected, isSimulationComplete,
     isParcelamentoMorar, simulationData, baseRendaInformada, price, evaluation, valorTotalITBI,
     displayMaxFinanc, displaySubsidy, displayFgts, displayDescontoAto, valAtoITBI, atoBruto, atoEfetivo,
-    pm, qtdMensais, parcela, proSolutoTotalPainel, negociacaoSnapshotJson
+    pm, qtdMensais, parcela, proSolutoTotalPainel, negociacaoSnapshotJson, motivoSemUnidade, pmDestinoPendente
   ]);
 
   if (!isSimulationComplete) {
@@ -2510,18 +2642,19 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
             <button
               type="button"
               onClick={handleSaveSimulation}
-              disabled={isSavingSimulation}
+              disabled={isSavingSimulation || !!motivoSemUnidade}
               className="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed flex-1 shrink-0 bg-emerald-50 hover:bg-emerald-100 text-emerald-700"
-              title="Salvar proposta/simulação no banco Firestore"
+              title={motivoSemUnidade || 'Salvar proposta/simulação no banco Firestore'}
             >
               {isSavingSimulation ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
               <span>{isSavingSimulation ? 'Salvando...' : 'Salvar'}</span>
             </button>
             <button
               type="button"
-              onClick={abrirExportacao}
+              onClick={() => { if (!motivoSemUnidade) abrirExportacao(); }}
+              disabled={!!motivoSemUnidade}
               className="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed flex-1 shrink-0 bg-morar-50 hover:bg-morar-100 text-morar-700"
-              title="Exportar Ficha de Análise em PDF / Imprimir"
+              title={motivoSemUnidade || 'Exportar Ficha de Análise em PDF / Imprimir'}
             >
               <Printer className="w-3 h-3" />
               <span>PDF</span>
@@ -3001,10 +3134,10 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                   <BarChart data={pmComprometimentoData} layout="vertical" margin={{ top: 5, right: 46, left: 5, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="#e2e8f0" />
                     <XAxis type="number" hide />
-                    <YAxis dataKey="name" type="category" width={56} tick={{ fontSize: 10, fill: '#64748b', fontWeight: 'normal' }} axisLine={false} tickLine={false} />
+                    <YAxis dataKey="name" type="category" width={92} tick={{ fontSize: 10, fill: '#64748b', fontWeight: 'normal' }} axisLine={false} tickLine={false} />
                     <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={16} minPointSize={larguraMinimaBarra}>
                       {pmComprometimentoData.map((entry, idx) => (
-                        <Cell key={`pm-comp-${idx}`} fill={entry.base === 'Renda' ? '#0284c7' : '#7c3aed'} />
+                        <Cell key={`pm-comp-${idx}`} fill={corDaBarra(entry)} />
                       ))}
                       <LabelList dataKey="value" content={rotuloBarraDireita(10, (v) => `${v.toFixed(2)}%`)} />
                     </Bar>
@@ -3014,6 +3147,9 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
               <div className="flex items-center justify-center gap-3 text-[10px] font-medium text-slate-500 pt-1 border-t border-slate-200/60">
                 <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#7c3aed]" />% do Imóvel</span>
                 <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#0284c7]" />% da Renda</span>
+                {temBarraAcimaDaPolitica(pmComprometimentoData) && (
+                  <span className="flex items-center gap-1 font-bold text-rose-700"><span className="w-2 h-2 rounded-full bg-[#e11d48]" />Acima da política</span>
+                )}
               </div>
             </div>
           )}
@@ -3107,6 +3243,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                   value={isEditingParc2 ? parc2InputText : (valParc2 > 0 ? formatCurrency(valParc2) : '')}
                   onFocus={(e) => {
                     setIsEditingParc2(true);
+                    pmMensalAntesRef.current.primeira = valParc2;
                     setParc2InputText(valParc2 > 0 ? formatForEdit(valParc2) : '');
                     e.target.select();
                   }}
@@ -3161,6 +3298,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                   value={isEditingParc3 ? parc3InputText : (valParc3 > 0 ? formatCurrency(valParc3) : '')}
                   onFocus={(e) => {
                     setIsEditingParc3(true);
+                    pmMensalAntesRef.current.segunda = valParc3;
                     setParc3InputText(valParc3 > 0 ? formatForEdit(valParc3) : '');
                     e.target.select();
                   }}
@@ -3243,7 +3381,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                       tipo="inteiro"
                       maximo={pmMesesObraAuto}
                       value={pmMesesObraQtd}
-                      onCommit={setPmMesesObraManual}
+                      onCommit={pmAlterarMesesObra}
                       onShowToast={onShowToast}
                     />
                     <PmCampoEditavel
@@ -3305,7 +3443,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                         <input
                           type="checkbox"
                           checked={semestralAtiva}
-                          onChange={(e) => setPmSemestralIndividualEnabled(prev => ({ ...prev, [idx]: e.target.checked }))}
+                          onChange={(e) => pmAlternarSemestral(idx, e.target.checked)}
                           className="rounded text-morar-600 focus:ring-morar-600 cursor-pointer"
                         />
                         <div>
@@ -3350,7 +3488,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                     <input
                       type="checkbox"
                       checked={pmChavesEnabled}
-                      onChange={(e) => setPmChavesEnabled(e.target.checked)}
+                      onChange={(e) => pmAlternarChaves(e.target.checked)}
                       className="rounded text-morar-600 focus:ring-morar-600 cursor-pointer"
                     />
                     <div>
@@ -3401,11 +3539,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                         value={pmPosObraQtd}
                         maximo={pmMaxPosObraMeses}
                         tituloMaximo={`Limite máximo de ${pmMaxPosObraMeses} parcelas Pós-Obra pela Política de Crédito`}
-                        onCommit={(q) => {
-                          // + no Pós-Obra com a Obra reduzida: a Obra volta ao prazo máximo e o Pós-Obra segue normal
-                          if ((q ?? 0) > 0 && pmObraReduzida) setPmMesesObraManual(null);
-                          setPmQtdPosObraManual(q === null ? null : Math.min(pmMaxPosObraMeses, q));
-                        }}
+                        onCommit={pmAlterarMesesPosObra}
                         onShowToast={onShowToast}
                       />
                       <PmCampoEditavel
@@ -3447,7 +3581,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between py-2.5 bg-morar-50 px-3.5 rounded-lg border border-morar-100 gap-2 transition-colors">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-semibold text-slate-800">Distribuído:</span>
-                    {hasUnitSelected && (Math.abs(pmDiferencaDistribuido) <= 0.05 ? (
+                    {hasUnitSelected && (Math.abs(pmDiferencaDistribuido) <= (pmLocks['ato'] ? 0.005 : 0.05) ? (
                       <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
                         <Check className="w-3 h-3 text-emerald-600" />
                         ✓ 100% Validado
@@ -3702,34 +3836,27 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       {pmDestinoPendente && createPortal(
         <div
           className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={(e) => { if (e.target === e.currentTarget) setPmDestinoPendente(null); }}
+          onClick={(e) => { if (e.target === e.currentTarget) pmCancelarDestino(); }}
         >
           <div className="bg-white rounded-2xl border border-[#E5E8E6] shadow-xl w-full max-w-md p-5 space-y-4" role="dialog" aria-modal="true">
             <div className="flex items-start gap-2">
               <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
               <p className="text-sm text-slate-700 leading-snug">
-                {pmDestinoPendente.modo === 'descontar'
-                  ? 'Todos os campos abertos já foram zerados. De qual campo travado deseja descontar'
-                  : pmDestinoPendente.origem === 'ato'
-                    ? 'Os campos abertos atingiram o limite da Política de Crédito ou estão travados. Para onde deseja jogar a diferença de'
-                    : 'Todos os demais campos estão travados ou no limite da Política de Crédito. Para onde deseja jogar a diferença de'}{' '}
-                <strong className="text-slate-900">{formatCurrency(pmDestinoPendente.diferenca)}</strong>{pmDestinoPendente.modo === 'descontar' ? ' para aumentar o Sinal?' : '?'}
+                {pmDestinoPendente.modo === 'jogar'
+                  ? 'Os campos abertos atingiram o limite da Política de Crédito ou estão travados. Deseja elevar todas as parcelas destravadas ao máximo da Política de Crédito e jogar o saldo restante de'
+                  : 'As parcelas destravadas não têm mais de onde tirar. De qual campo deseja descontar'}{' '}
+                <strong className="text-slate-900">{formatCurrency(pmDestinoPendente.diferenca)}</strong>{pmDestinoPendente.modo === 'jogar' ? ' em qual campo?' : '?'}
               </p>
             </div>
             <div className="grid grid-cols-1 gap-2">
               {([
-                ['ato', `${pmDestinoPendente.modo === 'descontar' ? 'Descontar do' : 'Jogar no'} Ato (Imóvel)`],
-                ['mensal', `${pmDestinoPendente.modo === 'descontar' ? 'Descontar da' : 'Jogar na'} Mensal de Obra`],
-                ['semestrais', `${pmDestinoPendente.modo === 'descontar' ? 'Descontar das' : 'Jogar nas'} Intermediárias Semestrais`],
-                ['chaves', `${pmDestinoPendente.modo === 'descontar' ? 'Descontar da' : 'Jogar na'} Parcela Chaves`],
-                ['pos', `${pmDestinoPendente.modo === 'descontar' ? 'Descontar do' : 'Jogar no'} Pós-Obra`]
+                ['ato', pmDestinoPendente.modo === 'descontar' ? 'Descontar do Ato (Imóvel)' : 'Elevar parcelas ao máximo da política e jogar saldo no Ato (Imóvel)'],
+                ['mensal', pmDestinoPendente.modo === 'descontar' ? 'Descontar da Mensal de Obra' : 'Elevar parcelas ao máximo da política e jogar saldo na Mensal de Obra'],
+                ['semestrais', pmDestinoPendente.modo === 'descontar' ? 'Descontar das Intermediárias Semestrais' : 'Elevar parcelas ao máximo da política e jogar saldo nas Intermediárias Semestrais'],
+                ['chaves', pmDestinoPendente.modo === 'descontar' ? 'Descontar da Parcela Chaves' : 'Elevar parcelas ao máximo da política e jogar saldo na Parcela Chaves'],
+                ['pos', pmDestinoPendente.modo === 'descontar' ? 'Descontar do Pós-Obra' : 'Elevar parcelas ao máximo da política e jogar saldo no Pós-Obra']
               ] as ['ato' | 'mensal' | 'semestrais' | 'chaves' | 'pos', string][])
-                .filter(([k]) => {
-                  const origem = pmDestinoPendente.origem;
-                  const exigeSaldo = pmDestinoPendente.modo === 'descontar';
-                  if (k === 'semestrais') return pmBlocos.some(x => x.ativo && x.chave.startsWith('sem-') && x.chave !== origem && (!exigeSaldo || x.valor > 0.005));
-                  return k !== origem && pmBlocos.some(x => x.ativo && x.chave === k && (!exigeSaldo || x.valor > 0.005));
-                })
+                .filter(([k]) => destinosDisponiveis(pmContextoDe(pmDestinoPendente.base), pmDestinoPendente.origem, pmDestinoPendente.modo).includes(k))
                 .map(([k, rotulo]) => (
                   <button
                     key={k}
@@ -3742,7 +3869,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                 ))}
               <button
                 type="button"
-                onClick={() => setPmDestinoPendente(null)}
+                onClick={pmCancelarDestino}
                 className="px-4 py-2 text-xs font-semibold text-slate-600 border border-slate-300 hover:bg-slate-50 rounded-xl cursor-pointer"
               >
                 Cancelar

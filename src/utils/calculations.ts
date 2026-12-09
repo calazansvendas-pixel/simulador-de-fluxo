@@ -1990,6 +1990,8 @@ export interface ParcelamentoMorarParams {
   // demais condições comerciais — abatem primeiro do Ato (até o piso mínimo
   // de X% do imóvel), e o que sobrar reduz o saldo a parcelar diretamente.
   mensaisAntecipadas?: number;
+  // Cadeado do Ato fechado: o Ato informado é o valor exibido e as antecipadas não o abatem.
+  atoTravado?: boolean;
 
   // Liga/desliga a parcela de chaves — o fluxo pode ser montado sem ela (o
   // saldo que seria dela flui para Semestrais/Mensais de Obra). Padrão true.
@@ -2061,6 +2063,8 @@ export function calcularParcelamentoMorar(p: ParcelamentoMorarParams): Parcelame
   const parcelaMinimaPosObra = Math.max(0, p.parcelaMinimaPosObra ?? 200);
 
   const mensaisAntecipadas = Math.max(0, p.mensaisAntecipadas || 0);
+  // Cadeado do Ato fechado: `valAtoManual` já é o valor exibido e a 1ª/2ª Mensal não o abatem.
+  const atoFixo = !!p.atoTravado && p.valAtoManual !== null && p.valAtoManual >= sinalMinimoCalculado;
 
   let atoAposAntecipadas = sinalMinimoCalculado;
   let descontoAtoPremiado = 0;
@@ -2146,10 +2150,11 @@ export function calcularParcelamentoMorar(p: ParcelamentoMorarParams): Parcelame
 
     // 1ª/2ª Mensal (30/60 dias): abatem primeiro do Ato, até o piso mínimo
     // (sinalMinimoCalculado) — o que não couber fica em antecipadasRestante.
-    const disponivelAbatimentoAto = Math.max(0, atoBrutoPreAntecipadas - sinalMinimoCalculado);
+    const disponivelAbatimentoAto = atoFixo ? 0 : Math.max(0, atoBrutoPreAntecipadas - sinalMinimoCalculado);
     const atoAbsorvidoAntecipadas = Math.min(disponivelAbatimentoAto, mensaisAntecipadas);
     atoAposAntecipadas = atoBrutoPreAntecipadas - atoAbsorvidoAntecipadas;
-    antecipadasRestante = mensaisAntecipadas - atoAbsorvidoAntecipadas;
+    // Com o Ato fixo, o abatimento é feito só nas parcelas automáticas, depois do rateio (abaixo).
+    antecipadasRestante = atoFixo ? 0 : mensaisAntecipadas - atoAbsorvidoAntecipadas;
   }
 
   const atoMaximoPossivel = Math.max(0, price - recursos - descontoAtoPremiado);
@@ -2187,7 +2192,16 @@ export function calcularParcelamentoMorar(p: ParcelamentoMorarParams): Parcelame
     (mensalObraIsManual ? valorMensalObraTotal : 0) + (posObraIsManual ? valorPosObraTotal : 0) +
     (chavesIsManual ? valorChaves : 0) + somaSemestraisManuais;
   const disponivelFlexiveis = Math.max(0, valorUtilizado - atoEfetivo - totalFixo);
-  const fatorRateio = somaMaximosFlexiveis > 0
+  // Soma como as parcelas saem de fato: mensais truncadas, Semestrais e Chaves em 2 casas. O Ato calculado já
+  // inclui os centavos cortados; ao travá-lo, comparar os tetos sem truncar tiraria 1 centavo de cada mensal.
+  const parcelaTruncada = (v: number) => Math.floor(v * 100 + 1e-6) / 100;
+  const somaRealizada = (soAutomaticos: boolean) =>
+    (mensalObraIsManual ? (soAutomaticos ? 0 : valorMensalObraTotal) : parcelaTruncada(valorMensalObra) * nMensaisObra)
+    + (posObraIsManual ? (soAutomaticos ? 0 : valorPosObraTotal) : parcelaTruncada(valorPosObraParcela) * qtdParcelasPosObra)
+    + (chavesIsManual && soAutomaticos ? 0 : Math.round(valorChaves * 100) / 100)
+    + valoresSemestrais.reduce((t, v, idx) => t + (semestralIsManual(idx) && soAutomaticos ? 0 : Math.round(v * 100) / 100), 0);
+  const cabeTruncado = atoFixo && Math.round(somaRealizada(true) * 100) <= Math.round(disponivelFlexiveis * 100);
+  const fatorRateio = somaMaximosFlexiveis > 0 && !cabeTruncado
     ? Math.min(1, disponivelFlexiveis / somaMaximosFlexiveis)
     : 1;
 
@@ -2211,11 +2225,39 @@ export function calcularParcelamentoMorar(p: ParcelamentoMorarParams): Parcelame
     valorMensalObra = nMensaisObra > 0 ? valorMensalObraTotal / nMensaisObra : 0;
   }
 
+  // ATO TRAVADO com 1ª/2ª Mensal: o que passar do total sai das parcelas AUTOMÁTICAS (primeiro a Mensal de Obra,
+  // depois as demais em proporção). Valores manuais não são tocados aqui: quem redistribui é o reequilíbrio.
+  if (atoFixo && mensaisAntecipadas > 0) {
+    let excesso = Math.max(0, atoEfetivo + mensaisAntecipadas + valorMensalObraTotal + totalSemestrais
+      + valorChaves + valorPosObraTotal - valorUtilizado);
+    // Se as parcelas já truncadas cabem no total, não há o que tirar.
+    if (Math.round((atoEfetivo + mensaisAntecipadas + somaRealizada(false)) * 100) <= Math.round(valorUtilizado * 100)) excesso = 0;
+    if (!mensalObraIsManual) {
+      const corte = Math.min(excesso, valorMensalObraTotal);
+      valorMensalObraTotal -= corte;
+      valorMensalObra = nMensaisObra > 0 ? valorMensalObraTotal / nMensaisObra : 0;
+      excesso -= corte;
+    }
+    const somaAuto = (posObraIsManual ? 0 : valorPosObraTotal) + (chavesIsManual ? 0 : valorChaves)
+      + valoresSemestrais.reduce((t, v, idx) => t + (semestralIsManual(idx) ? 0 : v), 0);
+    if (excesso > 0.000001 && somaAuto > 0) {
+      const fator = Math.max(0, 1 - excesso / somaAuto);
+      if (!posObraIsManual) {
+        valorPosObraTotal *= fator;
+        valorPosObraParcela = qtdParcelasPosObra > 0 ? valorPosObraTotal / qtdParcelasPosObra : 0;
+      }
+      if (!chavesIsManual) valorChaves *= fator;
+      valoresSemestrais = valoresSemestrais.map((v, idx) => (semestralIsManual(idx) ? v : v * fator));
+      totalSemestrais = valoresSemestrais.reduce((t, v) => t + v, 0);
+    }
+  }
+
   // TRUNCAMENTO das parcelas AUTOMÁTICAS (Mensal de Obra e Pós-Obra): a parcela é cortada para baixo em
   // 2 casas (nunca arredondada para cima), e o total do bloco passa a ser exatamente parcela × meses — assim
   // parcela × meses nunca ultrapassa o teto da política por centavos de arredondamento. Os centavos cortados
-  // vão para o Ato (bloco residual); com o Ato digitado pelo corretor, vão para a Parcela de Chaves automática
-  // (se houver), para não mexer no valor que ele informou.
+  // vão para a Parcela de Chaves automática; sem ela, para o Ato (bloco residual) — exceto quando o Ato foi
+  // informado/travado pelo corretor: aí ficam sem alocar, e a ficha mostra a diferença.
+  const atoInformado = p.valAtoManual !== null && p.valAtoManual >= sinalMinimoCalculado;
   const truncar2 = (v: number) => Math.floor(v * 100 + 1e-6) / 100;
   let centavosTruncados = 0;
   if (!mensalObraIsManual && nMensaisObra > 0) {
@@ -2232,16 +2274,14 @@ export function calcularParcelamentoMorar(p: ParcelamentoMorarParams): Parcelame
   }
   if (centavosTruncados > 0.00001) {
     // Os centavos NÃO inflam o Ato (no piso ou acima dele): o Ato exibido continua sendo exatamente o valor sobre o
-    // qual o Desconto Ato (10%) foi calculado, sem divergência de centavos. Vão para a Chaves automática; só sem
-    // Chaves utilizável (desligada ou digitada) o Ato absorve.
-    // A Chaves nunca passa do teto da política (pctChavesMax do Valor Utilizado) por causa de centavos: o que não
-    // couber vai para o Ato.
+    // qual o Desconto Ato (10%) foi calculado, sem divergência de centavos. A Chaves nunca passa do teto da
+    // política (pctChavesMax do Valor Utilizado) por causa de centavos.
     if (chavesHabilitada && !chavesIsManual) {
       const tetoChaves = Math.round(valorUtilizado * ((p.pctChavesMax ?? 15) / 100) * 100) / 100;
       const cabe = Math.max(0, Math.min(centavosTruncados, tetoChaves - valorChaves));
       valorChaves += cabe;
-      atoEfetivo += centavosTruncados - cabe;
-    } else atoEfetivo += centavosTruncados;
+      if (!atoInformado) atoEfetivo += centavosTruncados - cabe;
+    } else if (!atoInformado) atoEfetivo += centavosTruncados;
   }
 
   const saldoAPagarDireto = valorMensalObraTotal + totalSemestrais + valorChaves + valorPosObraTotal;

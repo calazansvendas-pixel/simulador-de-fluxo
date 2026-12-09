@@ -47,6 +47,10 @@ export async function substituirTabela(opcoes: {
     }
   }
 
+  // Depois do arquivamento já existe uma gravação no banco: não dá para dizer "nada foi alterado".
+  const copia = arquivar ? ' Uma cópia da tabela anterior ficou em Tabelas Arquivadas.' : '';
+  const semTroca = arquivar ? `A tabela em vigor não mudou.${copia}` : 'Nada foi alterado.';
+
   const idsNovos = new Set(novas.map(u => u.id));
   const obsoletas = atuais.filter(u => !idsNovos.has(u.id));
   const operacoes: Operacao[] = [
@@ -63,7 +67,7 @@ export async function substituirTabela(opcoes: {
       aplicadas.push(...lote);
     }
   } catch (e) {
-    if (aplicadas.length === 0) throw new Error(`Falha ao gravar (${motivo(e)}). Nada foi alterado.`);
+    if (aplicadas.length === 0) throw new Error(`Falha ao gravar (${motivo(e)}). ${semTroca}`);
 
     // Tabela grande (vários lotes): devolve as unidades já trocadas ao estado anterior.
     const anteriores = new Map(atuais.map(u => [u.id, u.dados]));
@@ -74,7 +78,7 @@ export async function substituirTabela(opcoes: {
       console.error('Falha ao restaurar a tabela anterior:', erroAoDesfazer);
       throw new Error(`Falha no meio da gravação (${motivo(e)}) e não foi possível restaurar a anterior. ATENÇÃO: o banco pode estar com preços antigos e novos misturados; envie a planilha novamente.`);
     }
-    throw new Error(`Falha no meio da gravação (${motivo(e)}). A tabela anterior foi restaurada.`);
+    throw new Error(`Falha no meio da gravação (${motivo(e)}). A tabela anterior foi restaurada.${copia}`);
   }
 
   return { removidas: obsoletas.length };
