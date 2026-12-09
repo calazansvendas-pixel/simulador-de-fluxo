@@ -93,6 +93,109 @@ service cloud.firestore {
       return request.auth.uid in dadosAtuais.ancestrais;
     }
 
+    // --- Limites da delegação: ninguém concede ao subordinado o que não tem ----------------------
+
+    function dadosPublicos(id) {
+      return get(/databases/$(database)/documents/perfis_publicos/$(id)).data;
+    }
+
+    function padraoDoCargo(cargo) {
+      return exists(/databases/$(database)/documents/empreendimentos_padrao_por_cargo/$(cargo))
+        ? get(/databases/$(database)/documents/empreendimentos_padrao_por_cargo/$(cargo)).data.get('empreendimentos_liberados', null)
+        : null;
+    }
+
+    // Meus empreendimentos efetivos (mesma regra de utils/empreendimentosLiberados.ts): a primeira lista
+    // manual subindo a hierarquia; sem nenhuma, o padrão do cargo do topo. null = sem restrição.
+    // As regras não têm laço: são 4 níveis (eu + 3 superiores); acima disso, nada é liberado.
+    function liberadosDoTopo(d) {
+      return d.get('superior_id', null) == null ? padraoDoCargo(d.cargo) : [];
+    }
+    function liberados4(id) {
+      let d = dadosPublicos(id);
+      return d.get('empreendimentos_liberados', null) != null ? d.empreendimentos_liberados : liberadosDoTopo(d);
+    }
+    function liberados3(id) {
+      let d = dadosPublicos(id);
+      return d.get('empreendimentos_liberados', null) != null ? d.empreendimentos_liberados
+        : (d.get('superior_id', null) == null ? padraoDoCargo(d.cargo) : liberados4(d.superior_id));
+    }
+    function liberados2(id) {
+      let d = dadosPublicos(id);
+      return d.get('empreendimentos_liberados', null) != null ? d.empreendimentos_liberados
+        : (d.get('superior_id', null) == null ? padraoDoCargo(d.cargo) : liberados3(d.superior_id));
+    }
+    function meusLiberados() {
+      let d = dadosPublicos(request.auth.uid);
+      return d.get('empreendimentos_liberados', null) != null ? d.empreendimentos_liberados
+        : (d.get('superior_id', null) == null ? padraoDoCargo(d.cargo) : liberados2(d.superior_id));
+    }
+
+    // Quem fica no automático herda subindo a partir do superior: até chegar em mim, nenhuma lista
+    // manual no caminho pode ter o que eu não tenho.
+    function herancaAteMim2(id) {
+      let d = id == request.auth.uid ? {} : dadosPublicos(id);
+      return id == request.auth.uid
+        || (d.get('empreendimentos_liberados', null) != null
+            ? cabeNosMeus(d.empreendimentos_liberados)
+            : d.superior_id == request.auth.uid);
+    }
+    function herancaAteMim(id) {
+      let d = id == request.auth.uid ? {} : dadosPublicos(id);
+      return id == request.auth.uid
+        || (d.get('empreendimentos_liberados', null) != null
+            ? cabeNosMeus(d.empreendimentos_liberados)
+            : herancaAteMim2(d.superior_id));
+    }
+    function cabeNosMeus(lista) {
+      let meus = meusLiberados();
+      return meus == null || meus.hasAll(lista);
+    }
+
+    // Vale quando a lista ou o superior mudam. O que o subordinado já tinha pode continuar.
+    function listaManualPermitida(lista) {
+      let meus = meusLiberados();
+      let atuais = resource.data.get('empreendimentos_liberados', null);
+      return meus == null || meus.concat(atuais == null ? [] : atuais).hasAll(lista);
+    }
+    function empreendimentosDentroDosMeus(alterados) {
+      let lista = request.resource.data.get('empreendimentos_liberados', null);
+      return !alterados.hasAny(['empreendimentos_liberados', 'superior_id'])
+        || (lista == null
+            ? herancaAteMim(request.resource.data.superior_id)
+            : (!alterados.hasAny(['empreendimentos_liberados']) || listaManualPermitida(lista)));
+    }
+
+    // Telas: só as que eu tenho; as que o subordinado já tinha podem continuar (ou ser retiradas).
+    function telasDentroDasMinhas(alterados) {
+      return !alterados.hasAny(['telas_liberadas'])
+        || meuPerfil().get('telas_liberadas', [])
+             .concat(resource.data.get('telas_liberadas', []))
+             .hasAll(request.resource.data.telas_liberadas);
+    }
+
+    // Superior: só alguém da minha equipe (ou eu), com a cadeia verdadeira, sem inventar gerentes.
+    function cadeiaDentroDaMinhaEquipe(alterados) {
+      let d = request.resource.data;
+      return !alterados.hasAny(['superior_id', 'ancestrais'])
+        || (d.superior_id != null
+            && request.auth.uid in d.ancestrais
+            && d.ancestrais == [d.superior_id].concat(
+                 getAfter(/databases/$(database)/documents/perfis_publicos/$(d.superior_id)).data.ancestrais));
+    }
+
+    function delegacaoDentroDosLimites(alterados) {
+      return camposDeEquipeAutorizados(alterados)
+        && telasDentroDasMinhas(alterados)
+        && cadeiaDentroDaMinhaEquipe(alterados)
+        && empreendimentosDentroDosMeus(alterados);
+    }
+
+    // Únicos campos aceitos no espelho público (CAMPOS_PUBLICOS em authService.ts): nada de CPF ou telefone.
+    function camposPublicos() {
+      return ['nome_completo', 'cargo', 'imobiliaria', 'superior_id', 'ancestrais', 'empreendimentos_liberados'];
+    }
+
     // --- Perfis (privado) ---------------------------------------------------
     match /perfis/{uid} {
       allow get: if logado() && (request.auth.uid == uid || ehAdmin() || (ativo() && souSuperiorDe(resource.data)));
@@ -132,7 +235,7 @@ service cloud.firestore {
         || (souSuperiorDe(resource.data)
             && meuPerfil().status == 'ativo'
             && resource.data.get('proprietario', false) != true
-            && camposDeEquipeAutorizados(request.resource.data.diff(resource.data).affectedKeys())
+            && delegacaoDentroDosLimites(request.resource.data.diff(resource.data).affectedKeys())
             && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo'])
                 || cargoForaDaAdministracao(resource.data)))
       );
@@ -146,18 +249,22 @@ service cloud.firestore {
 
       allow create: if logado()
         && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(camposPublicos())
+        && request.resource.data.nome_completo is string
+        && request.resource.data.imobiliaria is string
+        && request.resource.data.cargo == getAfter(/databases/$(database)/documents/perfis/$(uid)).data.cargo
         && request.resource.data.superior_id == null
         && request.resource.data.ancestrais.size() == 0
         && request.resource.data.empreendimentos_liberados == null;
 
-      allow update: if logado() && (
+      allow update: if logado() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(camposPublicos()) && (
         (ehAdmin() && (request.auth.uid == uid || !exists(/databases/$(database)/documents/perfis/$(uid))
                        || get(/databases/$(database)/documents/perfis/$(uid)).data.proprietario != true))
         // O cargo verdadeiro é o de `perfis`. Só é consultado quando o cargo muda, para não
         // estourar o limite de leituras das regras ao reorganizar uma equipe inteira num lote.
         || (souSuperiorDe(resource.data)
             && meuPerfil().status == 'ativo'
-            && camposDeEquipeAutorizados(request.resource.data.diff(resource.data).affectedKeys())
+            && delegacaoDentroDosLimites(request.resource.data.diff(resource.data).affectedKeys())
             && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo'])
                 || cargoForaDaAdministracao(get(/databases/$(database)/documents/perfis/$(uid)).data)))
       );
@@ -212,6 +319,14 @@ service cloud.firestore {
     // Cada um vê as próprias; Administrador vê todas; quem tem "ver propostas da
     // equipe" também vê as de quem está abaixo (via `ancestrais_criador`, a
     // cadeia de superiores do criador gravada no momento em que a proposta foi salva).
+    // A cadeia gravada na proposta só pode ter superiores verdadeiros de quem a criou, e não muda depois.
+    function cadeiaDaPropostaValida() {
+      let cadeia = request.resource.data.get('ancestrais_criador', []);
+      return cadeia.size() == 0
+        || (exists(/databases/$(database)/documents/perfis_publicos/$(request.auth.uid))
+            && dadosPublicos(request.auth.uid).get('ancestrais', []).hasAll(cadeia));
+    }
+
     match /simulacoes/{id} {
       allow read: if ativo() && (
         resource.data.criado_por == request.auth.uid
@@ -219,9 +334,11 @@ service cloud.firestore {
         || (meuPerfil().ver_propostas_equipe == true
             && resource.data.ancestrais_criador.hasAny([request.auth.uid]))
       );
-      allow create: if ativo() && request.resource.data.criado_por == request.auth.uid;
+      allow create: if ativo() && request.resource.data.criado_por == request.auth.uid
+        && cadeiaDaPropostaValida();
       allow update: if ativo() && (resource.data.criado_por == request.auth.uid || ehAdmin())
-        && request.resource.data.criado_por == resource.data.criado_por;
+        && request.resource.data.criado_por == resource.data.criado_por
+        && request.resource.data.get('ancestrais_criador', []) == resource.data.get('ancestrais_criador', []);
       allow delete: if ativo() && (resource.data.criado_por == request.auth.uid || ehAdmin());
     }
   }

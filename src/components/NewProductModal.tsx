@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Product } from '../types';
+import { mensagemErroNovoEmpreendimento } from '../utils/novoEmpreendimento';
 
 interface NewProductModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSaveNewProduct: (product: Product) => void;
+  onSaveNewProduct: (product: Product) => Promise<{ success: boolean; error?: string }>;
 }
 
 export const NewProductModal: React.FC<NewProductModalProps> = ({
@@ -17,16 +18,20 @@ export const NewProductModal: React.FC<NewProductModalProps> = ({
   const [deliveryDatePhase1, setDeliveryDatePhase1] = useState<string>('');
   const [deliveryDatePhase2, setDeliveryDatePhase2] = useState<string>('');
   const [optionsText, setOptionsText] = useState<string>('');
+  const [gravando, setGravando] = useState<boolean>(false);
+  const [erro, setErro] = useState<string | null>(null);
+  // O mesmo id nas novas tentativas: se a gravação anterior chegar atrasada, não nasce um empreendimento repetido.
+  const idRef = useRef<string>('');
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || gravando) return;
 
     // UUID (não um id de texto arbitrário): o Firestore (imoveisService) exige esse formato no id do
     // documento em empreendimentos, senão a sincronização é silenciosamente ignorada.
-    const id = crypto.randomUUID();
+    const id = idRef.current || (idRef.current = crypto.randomUUID());
     const optionsList = optionsText.trim()
       ? optionsText.split(',').map(o => o.trim()).filter(o => o !== '')
       : ['Sinal em 48X c/ Morar', 'Sinal em 72X c/ Banco Direto'];
@@ -59,9 +64,17 @@ export const NewProductModal: React.FC<NewProductModalProps> = ({
       tableInfo: { validFrom: '', validTo: '', fileName: '', headers: [], rows: [], active: false }
     };
 
-    onSaveNewProduct(newProd);
+    setGravando(true);
+    setErro(null);
+    const resultado = await onSaveNewProduct(newProd);
+    setGravando(false);
+    if (!resultado.success) {
+      setErro(mensagemErroNovoEmpreendimento(newProd.name, resultado.error));
+      return;
+    }
 
     // Reset state
+    idRef.current = '';
     setName('');
     setDeliveryDatePhase1('');
     setDeliveryDatePhase2('');
@@ -137,6 +150,10 @@ export const NewProductModal: React.FC<NewProductModalProps> = ({
             />
           </div>
 
+          {erro && (
+            <p role="alert" className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 font-semibold">{erro}</p>
+          )}
+
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
             <button
               type="button"
@@ -147,9 +164,10 @@ export const NewProductModal: React.FC<NewProductModalProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 bg-morar-600 hover:bg-morar-700 text-white rounded-xl font-semibold text-xs cursor-pointer"
+              disabled={gravando}
+              className="px-4 py-2 bg-morar-600 hover:bg-morar-700 text-white rounded-xl font-semibold text-xs cursor-pointer disabled:opacity-60"
             >
-              Criar Empreendimento
+              {gravando ? 'Criando...' : 'Criar Empreendimento'}
             </button>
           </div>
         </form>
