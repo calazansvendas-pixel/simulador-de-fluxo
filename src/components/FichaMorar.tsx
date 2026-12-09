@@ -25,6 +25,8 @@ import { MiniSwitch } from './MiniSwitch';
 import { AntesDeExportarModal } from './AntesDeExportarModal';
 import { DadosCorretorPdf, VinculoUsuario, aplicarDadosCorretorNoPdf, dadosIniciaisDoPdf } from '../utils/dadosCorretorPdf';
 import { AjusteAtoTravadoModal } from './AjusteAtoTravadoModal';
+import { AvisoPropostaNaoSalva } from './AvisoPropostaNaoSalva';
+import { mensagemPropostaNaoSalva, salvarProposta } from '../utils/salvamentoDaSimulacao';
 import { FichaMorarTopBar } from './FichaMorarTopBar';
 import { FichaMorarActionBar } from './FichaMorarActionBar';
 import { FichaMorarProdutoGrid } from './FichaMorarProdutoGrid';
@@ -2322,6 +2324,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
   // gravação fica marcado e roda de novo ao final (com os dados mais recentes); o "Salvar" manual espera a
   // gravação em curso terminar e então grava. O id do registro só é adotado se a unidade/condição ainda for
   // a mesma de quando a gravação começou — senão a próxima gravação criaria/atualizaria o registro errado.
+  const [avisoNaoSalva, setAvisoNaoSalva] = useState<string | null>(null);
   const salvandoRef = useRef<Promise<void> | null>(null);
   const salvarDeNovoRef = useRef<boolean>(false);
   const persistirRef = useRef<(silencioso: boolean) => Promise<void>>(async () => {});
@@ -2357,19 +2360,26 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
         empreendimento_id: currentProd.id,
         dados: dadosCompletos
       };
-      const res = autoSavedIdRef.current
-        ? await imoveisService.atualizarSimulacao(autoSavedIdRef.current, payload)
-        : await imoveisService.salvarSimulacao(payload);
+      const idAtual = autoSavedIdRef.current;
+      const res = await salvarProposta(
+        () => idAtual ? imoveisService.atualizarSimulacao(idAtual, payload) : imoveisService.salvarSimulacao(payload),
+        setAvisoNaoSalva
+      );
 
-      if (res.success) {
-        const novoId = (res.data as any[])?.[0]?.id;
-        if (novoId && autoSaveKeyRef.current === chaveNoDisparo) autoSavedIdRef.current = novoId;
+      if (res.salva) {
+        setAvisoNaoSalva(null);
+        if (res.id && autoSaveKeyRef.current === chaveNoDisparo) autoSavedIdRef.current = res.id;
         if (!silencioso) onShowToast(`Proposta de ${simulationData.clientName || 'simulação'} salva no Firestore com sucesso!`);
-      } else if (!silencioso) {
-        onShowToast(`Proposta registrada: ${res.error || 'Aviso de sincronização'}`);
+      } else {
+        // Também no salvamento automático: o aviso fica na tela.
+        const aviso = res.aviso || mensagemPropostaNaoSalva();
+        setAvisoNaoSalva(aviso);
+        if (!silencioso) onShowToast(aviso);
       }
     } catch (e: any) {
-      if (!silencioso) onShowToast(`Erro ao salvar simulação: ${e?.message || 'Falha na conexão'}`);
+      const aviso = mensagemPropostaNaoSalva(e?.message);
+      setAvisoNaoSalva(aviso);
+      if (!silencioso) onShowToast(aviso);
     } finally {
       if (!silencioso) setIsSavingSimulation(false);
     }
@@ -2481,6 +2491,7 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
     if (chaveAtual !== autoSaveKeyRef.current) {
       autoSaveKeyRef.current = chaveAtual;
       autoSavedIdRef.current = null;
+      setAvisoNaoSalva(null);
     }
 
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
@@ -3689,6 +3700,8 @@ export const FichaMorar: React.FC<FichaMorarProps> = ({
           barData={barData}
         />
       )}
+
+      <AvisoPropostaNaoSalva aviso={avisoNaoSalva} onTentarNovamente={handleSaveSimulation} />
 
       {ajusteAtoTravado && (
         <AjusteAtoTravadoModal

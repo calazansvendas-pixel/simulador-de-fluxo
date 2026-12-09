@@ -78,6 +78,7 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
   const [arquivadasAbertas, setArquivadasAbertas] = useState(false);
   const [arquivadas, setArquivadas] = useState<any[]>([]);
   const [carregandoArquivadas, setCarregandoArquivadas] = useState(false);
+  const [erroArquivadas, setErroArquivadas] = useState<string | null>(null);
   const [excluirArquivadaId, setExcluirArquivadaId] = useState<string | null>(null);
   const [excluindoArquivada, setExcluindoArquivada] = useState(false);
   const [visualizandoArquivada, setVisualizandoArquivada] = useState<any | null>(null);
@@ -86,8 +87,9 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
 
   const carregarArquivadas = React.useCallback(async (empId: string) => {
     setCarregandoArquivadas(true);
-    const lista = await imoveisService.listarTabelasArquivadas(empId);
-    setArquivadas(lista);
+    const { dados, error } = await imoveisService.listarTabelasArquivadas(empId);
+    setArquivadas(dados);
+    setErroArquivadas(error || null);
     setCarregandoArquivadas(false);
   }, []);
 
@@ -795,6 +797,13 @@ export const ImportTableView: React.FC<ImportTableViewProps> = ({
               {carregandoArquivadas ? (
                 <div className="flex items-center gap-2 text-xs text-slate-500 py-4 justify-center">
                   <Loader2 className="w-4 h-4 animate-spin" /> Carregando tabelas arquivadas...
+                </div>
+              ) : erroArquivadas ? (
+                <div role="alert" className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 space-y-2">
+                  <p className="font-semibold">Não foi possível listar as tabelas arquivadas: {erroArquivadas}.</p>
+                  <button type="button" onClick={() => activeProd && carregarArquivadas(activeProd.id)} className="px-3 py-1.5 text-[11px] font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer">
+                    Tentar de novo
+                  </button>
                 </div>
               ) : arquivadas.length === 0 ? (
                 <p className="text-xs text-slate-500 text-center py-4">

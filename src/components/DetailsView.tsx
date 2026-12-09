@@ -28,6 +28,8 @@ import { MiniSwitch } from './MiniSwitch';
 import { AntesDeExportarModal } from './AntesDeExportarModal';
 import { DadosCorretorPdf, VinculoUsuario, aplicarDadosCorretorNoPdf, dadosIniciaisDoPdf } from '../utils/dadosCorretorPdf';
 import { AjusteAtoTravadoModal } from './AjusteAtoTravadoModal';
+import { AvisoPropostaNaoSalva } from './AvisoPropostaNaoSalva';
+import { mensagemPropostaNaoSalva, salvarProposta } from '../utils/salvamentoDaSimulacao';
 import { MonthStepper } from './MonthStepper';
 import { ComissaoParcelasLista, ComissaoTravadas, parcelasComissaoDetalhe, parcelasComissaoIguais } from './ComissaoParcelas';
 import { imoveisService } from '../services/imoveisService';
@@ -949,7 +951,10 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   // Grava todos os blocos ativos e o Ato de uma vez e fecha o cadeado de quem foi editado.
   const pmAplicarValores = (valores: Record<string, number>, travar: string, fecharCadeado = true) => {
     pmBlocos.filter(b => b.ativo && b.chave !== 'ato').forEach(b => pmAplicarValorBloco(b.chave, valores[b.chave] ?? b.valor));
-    pmGravarAto(valores.ato ?? pm.atoEfetivo, travar === 'ato' ? fecharCadeado : !!pmLocks['ato']);
+    const atoNovo = valores.ato ?? pm.atoEfetivo;
+    const atoSegueTravado = travar === 'ato' ? fecharCadeado : !!pmLocks['ato'];
+    // Ato elevado ao piso e que não mudou: o valor travado continua guardado e volta quando o piso descer.
+    if (!(pm.atoElevadoAoPiso && atoSegueTravado && Math.abs(atoNovo - pm.atoEfetivo) < 0.005)) pmGravarAto(atoNovo, atoSegueTravado);
     setPmLocks(prev => ({ ...prev, [travar]: fecharCadeado }));
   };
 
@@ -2323,6 +2328,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   // gravação fica marcado e roda de novo ao final (com os dados mais recentes); o "Salvar" manual espera a
   // gravação em curso terminar e então grava. O id do registro só é adotado se a unidade/condição ainda for
   // a mesma de quando a gravação começou — senão a próxima gravação criaria/atualizaria o registro errado.
+  const [avisoNaoSalva, setAvisoNaoSalva] = useState<string | null>(null);
   const salvandoRef = useRef<Promise<void> | null>(null);
   const salvarDeNovoRef = useRef<boolean>(false);
   const persistirRef = useRef<(silencioso: boolean) => Promise<void>>(async () => {});
@@ -2359,19 +2365,26 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
         empreendimento_id: currentProd.id,
         dados: dadosCompletos
       };
-      const res = autoSavedIdRef.current
-        ? await imoveisService.atualizarSimulacao(autoSavedIdRef.current, payload)
-        : await imoveisService.salvarSimulacao(payload);
+      const idAtual = autoSavedIdRef.current;
+      const res = await salvarProposta(
+        () => idAtual ? imoveisService.atualizarSimulacao(idAtual, payload) : imoveisService.salvarSimulacao(payload),
+        setAvisoNaoSalva
+      );
 
-      if (res.success) {
-        const novoId = (res.data as any[])?.[0]?.id;
-        if (novoId && autoSaveKeyRef.current === chaveNoDisparo) autoSavedIdRef.current = novoId;
+      if (res.salva) {
+        setAvisoNaoSalva(null);
+        if (res.id && autoSaveKeyRef.current === chaveNoDisparo) autoSavedIdRef.current = res.id;
         if (!silencioso) onShowToast(`Proposta de ${simulationData.clientName || 'simulação'} salva no Firestore com sucesso!`);
-      } else if (!silencioso) {
-        onShowToast(`Proposta registrada: ${res.error || 'Aviso de sincronização'}`);
+      } else {
+        // Também no salvamento automático: o aviso fica na tela.
+        const aviso = res.aviso || mensagemPropostaNaoSalva();
+        setAvisoNaoSalva(aviso);
+        if (!silencioso) onShowToast(aviso);
       }
     } catch (e: any) {
-      if (!silencioso) onShowToast(`Erro ao salvar simulação: ${e?.message || 'Falha na conexão'}`);
+      const aviso = mensagemPropostaNaoSalva(e?.message);
+      setAvisoNaoSalva(aviso);
+      if (!silencioso) onShowToast(aviso);
     } finally {
       if (!silencioso) setIsSavingSimulation(false);
     }
@@ -2525,6 +2538,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
     if (chaveAtual !== autoSaveKeyRef.current) {
       autoSaveKeyRef.current = chaveAtual;
       autoSavedIdRef.current = null;
+      setAvisoNaoSalva(null);
     }
 
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
@@ -3159,6 +3173,16 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
         {/* ================= COLUNA DA DIREITA ================= */}
         <div className="space-y-4">
           
+          {isParcelamentoMorar && hasUnitSelected && pm.atoElevadoAoPiso && (
+            <div role="alert" className="flex items-start gap-2 p-3 rounded-xl border border-amber-300 bg-amber-50 text-xs text-amber-900">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <p className="font-semibold leading-snug">
+                Ato (Imóvel) ajustado ao piso mínimo da Política de Crédito: {formatCurrency(pm.sinalMinimoCalculado)}. O valor travado
+                {' '}({formatCurrency(valAtoManual || 0)}) está abaixo do novo mínimo.
+              </p>
+            </div>
+          )}
+
           {/* BLOCO 2: FLUXO DE ENTRADA C/ CONSTRUTORA (COMPONENTE PADRONIZADO) */}
           {telaSettings.mostrarBloco2 && (
           <FluxoEntradaConstrutora
@@ -3879,6 +3903,8 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
         </div>,
         document.body
       )}
+
+      <AvisoPropostaNaoSalva aviso={avisoNaoSalva} onTentarNovamente={handleSaveSimulation} />
 
       {ajusteTravaAto && (
         <AjusteAtoTravadoModal

@@ -21,6 +21,7 @@ import { unidadesLidas } from '../utils/unidadesDoBanco';
 import { ehZeroExplicito } from '../utils/colunasDaTabela';
 import { substituirTabela, type Documento } from '../utils/substituicaoDeTabela';
 import { confirmarNoBanco, excluirUmAUm } from '../utils/gravacaoEmLote';
+import { consultarLista, ResultadoDaLista } from '../utils/consultaDeLista';
 import { comTravaDeImportacao, type Trava, type TransacaoDaTrava } from '../utils/travaDeImportacao';
 
 /*
@@ -522,20 +523,21 @@ export const imoveisService = {
 
   // Lista as tabelas de vendas arquivadas (mais recentes primeiro). Quando `empId` é
   // informado, restringe ao empreendimento; caso contrário lista de todos (tela geral).
-  async listarTabelasArquivadas(empId?: string): Promise<any[]> {
-    try {
+  // Lê do servidor: `error` preenchido = não deu para consultar (não é lista vazia).
+  async listarTabelasArquivadas(empId?: string): Promise<ResultadoDaLista<any>> {
+    return consultarLista(async () => {
       const base = collection(db, 'tabelas_arquivadas');
-      const snap = await getDocs(empId ? query(base, where('empreendimento_id', '==', empId)) : base);
+      const snap = await getDocsFromServer(empId ? query(base, where('empreendimento_id', '==', empId)) : base);
       return snap.docs
         .map(d => {
           const { rows_json, ...resto } = d.data();
           return { id: d.id, ...resto, rows: desempacotarJson(rows_json) ?? [] };
         })
         .sort((a: any, b: any) => String(b.arquivado_em || '').localeCompare(String(a.arquivado_em || '')));
-    } catch (e) {
+    }, e => {
       console.warn('Erro ao listar tabelas arquivadas:', e);
-      return [];
-    }
+      return mensagemDeErro(e, 'Erro de conexão');
+    });
   },
 
   // Exclui definitivamente uma tabela arquivada.
