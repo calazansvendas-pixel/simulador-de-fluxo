@@ -6,8 +6,8 @@ import {
   getDoc,
   getDocs,
   getDocsFromServer,
-  limit,
   query,
+  runTransaction,
   setDoc,
   updateDoc,
   where,
@@ -16,12 +16,12 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from '../lib/firebaseClient';
 import { commitEmLotes, desempacotarJson, empacotarJson, idSeguro, mensagemDeErro } from '../lib/firestoreUtils';
-import { INITIAL_PRODUCTS } from '../data/initialProducts';
 import { parseM2Number, parseCurrency, formatArea } from '../utils/formatters';
 import { unidadesLidas } from '../utils/unidadesDoBanco';
 import { ehZeroExplicito } from '../utils/colunasDaTabela';
 import { substituirTabela, type Documento } from '../utils/substituicaoDeTabela';
 import { confirmarNoBanco, excluirUmAUm } from '../utils/gravacaoEmLote';
+import { comTravaDeImportacao, type Trava, type TransacaoDaTrava } from '../utils/travaDeImportacao';
 
 /*
  * ESTRUTURA DO FIRESTORE — EMPREENDIMENTOS, UNIDADES E SIMULAÇÕES
@@ -44,6 +44,9 @@ import { confirmarNoBanco, excluirUmAUm } from '../utils/gravacaoEmLote';
  *                            criador no momento em que salvou — é o que permite ao
  *                            Gerente/Diretor ver a equipe), created_at
  *
+ * travas_importacao/{emp}    reserva temporária: só uma importação (ou exclusão de
+ *                            tabela) por empreendimento de cada vez
+ *
  * Estruturas livres (conditions, dados, rows) são guardadas como texto JSON porque
  * o Firestore não aceita arrays dentro de arrays.
  */
@@ -56,6 +59,24 @@ function comId(snap: { id: string; data: () => DocumentData }): any {
 
 function idDaUnidade(u: { empreendimento_id: string; torre: string; unidade: string }): string {
   return idSeguro(u.empreendimento_id, u.torre, u.unidade);
+}
+
+// Reserva o empreendimento enquanto a tabela dele é trocada ou excluída (utils/travaDeImportacao.ts).
+function reservarEmpreendimento<T>(empId: string, trabalho: (renovar: () => Promise<void>) => Promise<T>): Promise<T> {
+  const ref = doc(db, 'travas_importacao', empId);
+  const transacao: TransacaoDaTrava = fn => runTransaction(db, async tx => {
+    const snap = await tx.get(ref);
+    const { gravar, resultado } = fn(snap.exists() ? (snap.data() as Trava) : null);
+    if (gravar === null) tx.delete(ref);
+    else if (gravar) tx.set(ref, gravar);
+    return resultado;
+  });
+  return comTravaDeImportacao({
+    transacao,
+    token: crypto.randomUUID(),
+    operador: auth.currentUser?.email || 'outro usuário',
+    descreverErro: e => mensagemDeErro(e, 'erro de conexão')
+  }, trabalho);
 }
 
 interface DadosDoEmpreendimento {
@@ -119,9 +140,8 @@ export const imoveisService = {
   },
 
   // Converte linhas de tabela (tableInfo.rows) para o formato de unidades esperado
-  // pelo banco (inverso de converterUnidadesParaLinhas). Compartilhado entre a
-  // importação de planilha (ImportTableView) e a migração automática de
-  // empreendimentos com id legado incompatível com o formato de id do banco.
+  // pelo banco (inverso de converterUnidadesParaLinhas). Usado pela importação de
+  // planilha (ImportTableView).
   converterLinhasParaUnidades(empId: string, rows: (string | number)[][]): any[] {
     return rows.map(row => {
       const areaPriv = parseM2Number(row[3]);
@@ -156,25 +176,16 @@ export const imoveisService = {
     }).filter(u => u.torre !== '' && u.unidade !== '');
   },
 
-  // Lista todos os empreendimentos (Tenta Firestore, cai para Mock Local)
+  // Lista todos os empreendimentos. Banco vazio devolve [] e falha de leitura lança erro:
+  // o app nunca inventa nem grava dados de exemplo.
   async listarEmpreendimentos() {
-    try {
-      // Só vale a resposta do servidor: cache não confirma a política salva.
-      const snap = await getDocsFromServer(collection(db, 'empreendimentos'));
-
-      if (snap.empty) {
-        console.warn('Firestore sem dados de empreendimentos. Usando Mock (INITIAL_PRODUCTS).');
-        return INITIAL_PRODUCTS; // Fallback
-      }
-      return snap.docs.map(d => {
-        const { conditions_json, ...resto } = d.data();
-        const conditions = desempacotarJson(conditions_json);
-        return { id: d.id, ...resto, ...(conditions !== null ? { conditions } : {}) };
-      });
-    } catch (e) {
-      console.warn('Erro ao conectar com o Firestore. Usando Mock (INITIAL_PRODUCTS).');
-      return INITIAL_PRODUCTS; // Fallback
-    }
+    // Só vale a resposta do servidor: cache não confirma a política salva.
+    const snap = await getDocsFromServer(collection(db, 'empreendimentos'));
+    return snap.docs.map(d => {
+      const { conditions_json, ...resto } = d.data();
+      const conditions = desempacotarJson(conditions_json);
+      return { id: d.id, ...resto, ...(conditions !== null ? { conditions } : {}) };
+    });
   },
 
   // Garante que o empreendimento exista no Firestore (nome, datas de entrega) e, quando
@@ -191,31 +202,6 @@ export const imoveisService = {
       return { success: true };
     } catch (e: any) {
       console.warn('Aviso ao sincronizar empreendimento no Firestore:', e);
-      return { success: false, error: mensagemDeErro(e, 'Erro ao sincronizar com o banco') };
-    }
-  },
-
-  // Salva lote de unidades no Firestore e recarrega a lista atualizada
-  async salvarUnidadesLote(empId: string, unidades: any[]) {
-    if (!unidades || unidades.length === 0) {
-      return { success: true, data: [] };
-    }
-
-    try {
-      await commitEmLotes(unidades, (batch, u) => {
-        batch.set(doc(db, 'unidades', idDaUnidade({ ...u, empreendimento_id: u.empreendimento_id || empId })), u, { merge: true });
-      });
-
-      // Recarrega unidades diretamente do banco para garantir consistência
-      try {
-        const fresh = await getDocs(query(collection(db, 'unidades'), where('empreendimento_id', '==', empId)));
-        return { success: true, data: fresh.docs.map(comId) };
-      } catch (fetchErr) {
-        console.warn('Aviso ao recarregar unidades após gravar:', fetchErr);
-        return { success: true, data: unidades };
-      }
-    } catch (e: any) {
-      console.error('Erro no salvamento em lote de unidades no Firestore:', e);
       return { success: false, error: mensagemDeErro(e, 'Erro ao sincronizar com o banco') };
     }
   },
@@ -244,7 +230,7 @@ export const imoveisService = {
       const consulta = query(collection(db, 'unidades'), where('empreendimento_id', '==', emp.id));
       const agora = new Date().toISOString();
 
-      const { removidas } = await substituirTabela({
+      const { removidas } = await reservarEmpreendimento(emp.id, renovar => substituirTabela({
         lerAtuais: async () => {
           const snap = await getDocsFromServer(consulta);
           return snap.docs.map(d => ({ id: d.id, dados: d.data() as Documento }));
@@ -268,6 +254,7 @@ export const imoveisService = {
           })
         },
         gravarLote: async (operacoes) => {
+          await renovar(); // não grava se a reserva passou para outro operador
           const lote = writeBatch(db);
           for (const op of operacoes) {
             const ref = doc(db, op.colecao, op.id);
@@ -277,7 +264,7 @@ export const imoveisService = {
           }
           await lote.commit();
         }
-      });
+      }));
 
       let data: any[] = unidades;
       try {
@@ -297,10 +284,10 @@ export const imoveisService = {
   async limparUnidadesEmpreendimento(empId: string) {
     try {
       // Lê do servidor: sem conexão falha aqui, antes de enfileirar qualquer exclusão.
-      await confirmarNoBanco((async () => {
+      await reservarEmpreendimento(empId, () => confirmarNoBanco((async () => {
         const snap = await getDocsFromServer(query(collection(db, 'unidades'), where('empreendimento_id', '==', empId)));
         await commitEmLotes(snap.docs, (batch, d) => batch.delete(d.ref));
-      })());
+      })()));
       return { success: true };
     } catch (e: any) {
       console.error('Exceção ao excluir unidades:', e);
@@ -559,44 +546,6 @@ export const imoveisService = {
     } catch (e: any) {
       console.warn('Erro ao excluir tabela arquivada:', e);
       return { success: false, error: mensagemDeErro(e, 'Erro de conexão') };
-    }
-  },
-
-  // Rotina de Inicialização Automática (insere dados iniciais se o banco estiver vazio).
-  // A antiga verificação que relia TODAS as unidades a cada abertura do app, para
-  // corrigir áreas sem ponto decimal vindas de importações antigas, não foi mantida: no
-  // Firestore cobra-se por documento lido, e um banco novo não tem esse legado (a
-  // importação já normaliza as áreas com parseM2Number).
-  async inicializarBancoSeNecessario() {
-    try {
-      const emps = await getDocs(query(collection(db, 'empreendimentos'), limit(1)));
-
-      if (!emps.empty) return;
-
-      console.log('Coleção de empreendimentos vazia. Iniciando carga automática dos dados iniciais...');
-
-      const empId = '11111111-1111-1111-1111-111111111111';
-
-      await setDoc(doc(db, 'empreendimentos', empId), {
-        nome: 'Vista dos Colibris',
-        delivery_date_phase1: '2026-02-28',
-        delivery_date_phase2: '2027-02-28'
-      }, { merge: true });
-
-      const { success: insertSuccess, error: insertUnitsErr } = await this.salvarUnidadesLote(empId, [
-        { empreendimento_id: empId, torre: 'D', unidade: '303', tipologia: '2Q', area_privativa: 44.02, quintal: 0.00, preco_tabela: 241902.00, avaliacao_bancaria: 218000.00, itbi_total: 19230.00, itbi_primeiro_imovel: 4806.00, itbi_segundo_imovel: 19230.00, status: 'DISPONÍVEL' },
-        { empreendimento_id: empId, torre: 'D', unidade: '801', tipologia: '2Q', area_privativa: 42.14, quintal: 0.00, preco_tabela: 246902.00, avaliacao_bancaria: 218000.00, itbi_total: 19230.00, itbi_primeiro_imovel: 4806.00, itbi_segundo_imovel: 19230.00, status: 'DISPONÍVEL' },
-        { empreendimento_id: empId, torre: 'C', unidade: '304', tipologia: '2Q', area_privativa: 44.02, quintal: 0.00, preco_tabela: 239902.00, avaliacao_bancaria: 218000.00, itbi_total: 19230.00, itbi_primeiro_imovel: 4806.00, itbi_segundo_imovel: 19230.00, status: 'DISPONÍVEL' },
-        { empreendimento_id: empId, torre: 'C', unidade: '308', tipologia: '2Q', area_privativa: 43.50, quintal: 0.00, preco_tabela: 241902.00, avaliacao_bancaria: 218000.00, itbi_total: 19230.00, itbi_primeiro_imovel: 4806.00, itbi_segundo_imovel: 19230.00, status: 'DISPONÍVEL' }
-      ]);
-
-      if (!insertSuccess) {
-        console.error('Erro ao inserir unidades de teste:', insertUnitsErr);
-      } else {
-        console.log('Carga inicial concluída com sucesso! (Vista dos Colibris)');
-      }
-    } catch (err) {
-      console.warn('Falha silenciosa na rotina de inicialização do banco.', err);
     }
   }
 };

@@ -58,7 +58,7 @@ describe('substituição da tabela', () => {
 
   it('falha no lote único mantém a tabela antiga', async () => {
     const c = cenario({ falharNosLotes: [1] });
-    expect((await erroDe(c.rodar())).includes('Nada foi alterado')).toBe(true);
+    expect((await erroDe(c.rodar())).includes('A tabela em vigor não mudou')).toBe(true);
     expect(c.precos()).toEqual(ANTIGA);
   });
 
