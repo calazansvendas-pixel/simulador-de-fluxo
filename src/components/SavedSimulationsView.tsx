@@ -38,6 +38,9 @@ interface SavedSimulationsViewProps {
   // Lista completa de empreendimentos, só para montar a grade de checkboxes de
   // "Empreendimentos liberados" quando esse campo estiver autorizado.
   produtos: Pick<Product, 'id' | 'name'>[];
+  // O que o próprio usuário tem: na equipe só dá para conceder isso (o que a pessoa já tinha pode continuar).
+  meusProdutos: Pick<Product, 'id'>[];
+  minhasTelas: string[];
 }
 
 interface FiltrosSimulacoes {
@@ -145,7 +148,7 @@ function descendentesNaEquipe(id: string, equipe: MembroEquipeEditavel[]): Set<s
   return resultado;
 }
 
-export const SavedSimulationsView: React.FC<SavedSimulationsViewProps> = ({ onEditSimulation, onShowToast, podeFiltrarPorGerente, usuarioId, camposEditaveisEquipe, produtos }) => {
+export const SavedSimulationsView: React.FC<SavedSimulationsViewProps> = ({ onEditSimulation, onShowToast, podeFiltrarPorGerente, usuarioId, camposEditaveisEquipe, produtos, meusProdutos, minhasTelas }) => {
   const [simulations, setSimulations] = useState<SavedSimulationRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [viewingSim, setViewingSim] = useState<SavedSimulationRecord | null>(null);
@@ -523,10 +526,13 @@ export const SavedSimulationsView: React.FC<SavedSimulationsViewProps> = ({ onEd
                       <div className="pt-3 border-t border-slate-100">
                         <p className="text-[11px] font-bold text-slate-500 mb-2">Telas liberadas</p>
                         <div className="grid grid-cols-2 gap-2">
-                          {TELAS_APP.map(t => (
-                            <label key={t.key} className="flex items-center gap-2 text-xs text-slate-700">
+                          {TELAS_APP.map(t => {
+                            const possoConceder = minhasTelas.includes(t.key) || membroEditando.telasLiberadas.includes(t.key);
+                            return (
+                            <label key={t.key} title={possoConceder ? undefined : 'Você não tem esta tela'} className={`flex items-center gap-2 text-xs ${possoConceder ? 'text-slate-700' : 'text-slate-400'}`}>
                               <input
                                 type="checkbox"
+                                disabled={!possoConceder}
                                 checked={emTelas.has(t.key)}
                                 onChange={e => {
                                   setEmTelas(prev => {
@@ -539,7 +545,8 @@ export const SavedSimulationsView: React.FC<SavedSimulationsViewProps> = ({ onEd
                               />
                               {t.label}
                             </label>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
                     )}
@@ -563,7 +570,7 @@ export const SavedSimulationsView: React.FC<SavedSimulationsViewProps> = ({ onEd
                         </div>
                         {emEmpreendimentosModo === 'manual' && (
                           <div className="grid grid-cols-2 gap-2 bg-slate-50/60 border border-slate-100 rounded-lg p-2.5">
-                            {produtos.map(p => (
+                            {produtos.filter(p => meusProdutos.some(m => m.id === p.id) || (membroEditando.empreendimentosLiberados || []).includes(p.id)).map(p => (
                               <label key={p.id} className="flex items-center gap-2 text-xs text-slate-700">
                                 <input
                                   type="checkbox"

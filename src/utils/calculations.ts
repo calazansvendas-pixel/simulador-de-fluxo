@@ -2003,6 +2003,8 @@ export interface ParcelamentoMorarParams {
 
 export interface ParcelamentoMorarResult {
   sinalMinimoCalculado: number;
+  /** Ato travado abaixo do piso mínimo: o motor usou o piso (a tela avisa). */
+  atoElevadoAoPiso: boolean;
   atoEfetivo: number;
   atoMaximoPossivel: number;
   descontoAtoPremiado: number;
@@ -2063,8 +2065,12 @@ export function calcularParcelamentoMorar(p: ParcelamentoMorarParams): Parcelame
   const parcelaMinimaPosObra = Math.max(0, p.parcelaMinimaPosObra ?? 200);
 
   const mensaisAntecipadas = Math.max(0, p.mensaisAntecipadas || 0);
+  // Ato travado com o piso acima dele (ex.: Desconto Construtora desligado): sobe só até o piso. O valor travado
+  // continua guardado por quem chama e volta a valer quando o piso descer.
+  const atoElevadoAoPiso = !!p.atoTravado && p.valAtoManual !== null && p.valAtoManual < sinalMinimoCalculado;
+  const valAtoManual = atoElevadoAoPiso ? sinalMinimoCalculado : p.valAtoManual;
   // Cadeado do Ato fechado: `valAtoManual` já é o valor exibido e a 1ª/2ª Mensal não o abatem.
-  const atoFixo = !!p.atoTravado && p.valAtoManual !== null && p.valAtoManual >= sinalMinimoCalculado;
+  const atoFixo = !!p.atoTravado && valAtoManual !== null && valAtoManual >= sinalMinimoCalculado;
 
   let atoAposAntecipadas = sinalMinimoCalculado;
   let descontoAtoPremiado = 0;
@@ -2144,8 +2150,8 @@ export function calcularParcelamentoMorar(p: ParcelamentoMorarParams): Parcelame
 
     const somaDemaisBlocos = valorMensalObraTotal + totalSemestrais + valorChaves + valorPosObraTotal;
     const atoResidual = valorUtilizado - somaDemaisBlocos;
-    const atoBrutoPreAntecipadas = (p.valAtoManual !== null && p.valAtoManual >= sinalMinimoCalculado)
-      ? p.valAtoManual
+    const atoBrutoPreAntecipadas = (valAtoManual !== null && valAtoManual >= sinalMinimoCalculado)
+      ? valAtoManual
       : Math.max(sinalMinimoCalculado, atoResidual);
 
     // 1ª/2ª Mensal (30/60 dias): abatem primeiro do Ato, até o piso mínimo
@@ -2257,7 +2263,7 @@ export function calcularParcelamentoMorar(p: ParcelamentoMorarParams): Parcelame
   // parcela × meses nunca ultrapassa o teto da política por centavos de arredondamento. Os centavos cortados
   // vão para a Parcela de Chaves automática; sem ela, para o Ato (bloco residual) — exceto quando o Ato foi
   // informado/travado pelo corretor: aí ficam sem alocar, e a ficha mostra a diferença.
-  const atoInformado = p.valAtoManual !== null && p.valAtoManual >= sinalMinimoCalculado;
+  const atoInformado = valAtoManual !== null && valAtoManual >= sinalMinimoCalculado;
   const truncar2 = (v: number) => Math.floor(v * 100 + 1e-6) / 100;
   let centavosTruncados = 0;
   if (!mensalObraIsManual && nMensaisObra > 0) {
@@ -2295,6 +2301,7 @@ export function calcularParcelamentoMorar(p: ParcelamentoMorarParams): Parcelame
 
   return {
     sinalMinimoCalculado,
+    atoElevadoAoPiso,
     atoEfetivo: Math.round(atoEfetivo * 100) / 100,
     atoMaximoPossivel: Math.round(atoMaximoPossivel * 100) / 100,
     descontoAtoPremiado: Math.round(descontoAtoPremiado * 100) / 100,

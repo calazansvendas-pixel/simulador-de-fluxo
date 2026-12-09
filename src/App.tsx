@@ -17,6 +17,7 @@ import {
 import { lerPoliticaDoBanco, situacaoDaPolitica, gravacaoDaPolitica, semMarcaDePoliticaSalva, AVISOS_DA_POLITICA } from './utils/politicaDoEmpreendimento';
 import { AvisoDeBloqueio } from './components/AvisoDeBloqueio';
 import { TELAS_APP } from './config/telasApp';
+import { criarEmpreendimentoConfirmado, mensagemErroNovoEmpreendimento } from './utils/novoEmpreendimento';
 
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
@@ -703,17 +704,9 @@ export default function App({ perfil, onSair }: AppProps) {
     showToast(`Tabela e unidades de ${prod.name} foram excluídas com sucesso!`);
   };
 
-  const handleSaveNewProduct = (newProd: Product) => {
-    setProducts(prev => [...prev, { ...newProd, politicaSalva: false }]);
-    setActivePolicyProductId(newProd.id);
-    setActiveImportProductId(newProd.id);
-    setIsNewProductModalOpen(false);
-    showToast(`Novo empreendimento "${newProd.name}" cadastrado com sucesso!`);
-
-    // Sincroniza com o Firestore imediatamente, para que o empreendimento já exista no banco
-    // antes de qualquer sincronização automática recarregar a lista (o que o apagaria, já
-    // que ela hoje mescla com o que está no banco em vez de sobrescrever pelo local).
-    imoveisService.sincronizarEmpreendimento({
+  // Só entra na lista e avisa sucesso depois de o banco confirmar. Na falha o formulário continua aberto.
+  const handleSaveNewProduct = async (newProd: Product) => {
+    const criacao = await criarEmpreendimentoConfirmado(() => imoveisService.sincronizarEmpreendimento({
       id: newProd.id,
       nome: newProd.name,
       delivery_date_phase1: newProd.deliveryDatePhase1 || newProd.deliveryDate,
@@ -721,7 +714,17 @@ export default function App({ perfil, onSair }: AppProps) {
       conditions: newProd.conditions,
       politica_pendente: true,
       is_featured: newProd.isFeatured || false
-    }).catch(e => console.warn('Aviso ao sincronizar novo empreendimento no Firestore:', e));
+    }));
+    if (!criacao.success) {
+      showToast(mensagemErroNovoEmpreendimento(newProd.name, criacao.error));
+      return criacao;
+    }
+    setProducts(prev => prev.some(p => p.id === newProd.id) ? prev : [...prev, { ...newProd, politicaSalva: false }]);
+    setActivePolicyProductId(newProd.id);
+    setActiveImportProductId(newProd.id);
+    setIsNewProductModalOpen(false);
+    showToast(`Novo empreendimento "${newProd.name}" cadastrado com sucesso!`);
+    return criacao;
   };
 
   // Trava das fichas de cálculo: sem a lista de liberados confirmada ou sem política salva no
@@ -935,6 +938,8 @@ export default function App({ perfil, onSair }: AppProps) {
               usuarioId={perfil.id}
               camposEditaveisEquipe={perfil.camposEditaveisEquipe}
               produtos={products}
+              meusProdutos={produtosLiberados}
+              minhasTelas={ehAdministrador ? TELAS_APP.map(t => t.key) : (perfil.telasLiberadas || [])}
             />
           )}
 
