@@ -33,6 +33,7 @@ import { mensagemPropostaNaoSalva, salvarProposta } from '../utils/salvamentoDaS
 import { MonthStepper } from './MonthStepper';
 import { ComissaoParcelasLista, ComissaoTravadas, parcelasComissaoDetalhe, parcelasComissaoIguais } from './ComissaoParcelas';
 import { imoveisService } from '../services/imoveisService';
+import { abaterSobraNoFinanciamento } from '../utils/abatimentoDaSobra';
 
 interface DetailsViewProps {
   // false enquanto a primeira sincronização das tabelas com o Firestore não terminou: o aviso
@@ -1584,6 +1585,22 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       subsidyEfetivo -= abateSubsidy;
       excessoAmortizar -= abateSubsidy;
     }
+  }
+
+  // 2.1 Sobra sobre o Sinal: o que o cliente paga do bolso (Ato + mensais + Comissão Apartada) não pode passar do Sinal Total
+  // (preço − recursos − Desconto do Ato). O que passar abate o próprio Financiamento (nunca abaixo de R$ 0,00), e o Sinal Total,
+  // o Pró-Soluto, o ITBI e os indicadores abaixo são recalculados já com o financiamento reduzido — sem "Diferença não alocada".
+  if (hasUnitSelected && maxFinancEfetivo > 0) {
+    maxFinancEfetivo = abaterSobraNoFinanciamento({
+      price,
+      descontoAto,
+      financiamento: maxFinancEfetivo,
+      subsidio: subsidyEfetivo,
+      fgts: fgtsEfetivo,
+      ato: atoAposMensais,
+      mensais: mens30d + mens60d,
+      comissao: comissaoApartadaValor
+    }).financiamento;
   }
 
   // 3. REGRA ISOLADA PARA DESPESAS CARTORÁRIAS & ITBI (calculada aqui embaixo,
